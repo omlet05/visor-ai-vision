@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Unified voice phrases recognized by Visor even when Visor AI Vision is cold-started. -->
+    <string-array name="visor_ai_vision_voice_phrases">
+        <item>vision</item>
+        <item>décris</item>
+        <item>decris</item>
+        <item>lis</item>
+        <item>read text</item>
+        <item>describe</item>
+        <item>live vision</item>
+        <item>vision en direct</item>
+        <item>stop vision</item>
+        <item>arrête vision</item>
+        <item>local ai</item>
+        <item>ia locale</item>
+        <item>nano</item>
+    </string-array>
+</resources>

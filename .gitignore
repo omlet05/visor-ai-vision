@@ -1,0 +1,19 @@
+# Local SDK / IDE / build artifacts
+local.properties
+build/
+app/build/
+.gradle/
+.kotlin/
+.idea/
+*.iml
+.DS_Store
+
+# Signing & release outputs
+*.keystore
+*.jks
+*.apk
+*.aab
+
+# On-device model weights & partial transfers
+*.litertlm
+*.tmp

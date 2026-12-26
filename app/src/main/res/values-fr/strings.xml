@@ -1,0 +1,330 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Visor AI Vision</string>
+    <string name="app_tagline">IA hybride locale et assistance visuelle mains libres pour lunettes Meta</string>
+
+    <!-- Onglets de navigation -->
+    <string name="tab_vision">Vision</string>
+    <string name="tab_local_ai">IA Locale</string>
+    <string name="cd_tab_vision">Onglet assistance visuelle</string>
+    <string name="cd_tab_local_ai">Onglet moteurs et serveur IA locale</string>
+
+    <!-- État de connexion et lunettes -->
+    <string name="status_visor_missing">Visor n’est pas installé sur ce téléphone. Installez Visor pour connecter vos lunettes.</string>
+    <string name="status_visor_connecting">Connexion à Visor…</string>
+    <string name="status_visor_connected">Connecté à Visor %1$s</string>
+    <string name="status_visor_disconnected">Déconnecté de Visor</string>
+    <string name="status_visor_error">Problème de connexion Visor : %1$s</string>
+    <string name="status_glasses_connected">%1$s · Connectées</string>
+    <string name="status_glasses_connecting">%1$s · Connexion…</string>
+    <string name="status_glasses_disconnected">Lunettes déconnectées</string>
+    <string name="status_glasses_unpaired">Aucune lunette associée dans Visor</string>
+    <string name="status_glasses_default_name">Lunettes connectées</string>
+    <string name="status_battery_percent">Batterie %1$d %%</string>
+    <string name="status_battery_charging">Batterie %1$d %%, en charge</string>
+
+    <!-- Badges d’état IA -->
+    <string name="ai_badge_hybrid_aicore">IA : Gemini Nano (AICore)</string>
+    <string name="ai_badge_hybrid_litert">IA : LiteRT-LM (%1$s)</string>
+    <string name="ai_badge_hybrid_ocr_only">IA : OCR hors ligne uniquement (configurez un VLM dans IA Locale)</string>
+    <string name="ai_badge_external_vlm">IA : VLM externe (%1$s)</string>
+
+    <!-- Autorisations & Scopes -->
+    <plurals name="btn_grant_scopes">
+        <item quantity="one">Accorder les autorisations Visor (%1$d manquante)</item>
+        <item quantity="many">Accorder les autorisations Visor (%1$d manquantes)</item>
+        <item quantity="other">Accorder les autorisations Visor (%1$d manquantes)</item>
+    </plurals>
+    <string name="btn_manage_scopes">Vérifier les autorisations Visor</string>
+    <string name="scopes_all_granted">Toutes les autorisations Visor sont accordées (Caméra, Commandes, Voix, État)</string>
+    <string name="scopes_missing_detail">Autorisations manquantes : %1$s</string>
+    <string name="scope_camera">Caméra</string>
+    <string name="scope_inputs">Commandes des lunettes</string>
+    <string name="scope_voice">Voix des lunettes</string>
+    <string name="scope_state">État des lunettes</string>
+    <string name="btn_allow_notifications">Autoriser les notifications</string>
+    <string name="notification_permission_hint">Activez les notifications pour maintenir le serveur IA local, les gestes et la vision en direct actifs en arrière-plan.</string>
+
+    <!-- Onglet 1 : Actions principales Vision -->
+    <string name="btn_describe_scene">Décrire la scène</string>
+    <string name="btn_describe_scene_sub_hybrid">Photo HD · IA hybride intégrée (en processus)</string>
+    <string name="btn_describe_scene_sub_external">Photo HD · Remplacement VLM externe</string>
+    <string name="btn_read_text">Lire le texte</string>
+    <string name="btn_read_text_sub">Photo HD · OCR hors ligne instantané</string>
+    <string name="btn_start_live">Démarrer la vision en direct</string>
+    <string name="btn_start_live_sub">Guidage continu depuis la caméra en direct</string>
+    <string name="btn_stop_live">Arrêter la vision en direct</string>
+    <plurals name="btn_stop_live_sub">
+        <item quantity="one">Direct actif · %1$d analyse</item>
+        <item quantity="many">Direct actif · %1$d analyses</item>
+        <item quantity="other">Direct actif · %1$d analyses</item>
+    </plurals>
+    <string name="btn_live_hd_photo">Prendre une photo HD maintenant</string>
+    <string name="btn_live_hd_photo_sub">Lecture détaillée sans couper le flux en direct</string>
+    <string name="state_live_active">Activée</string>
+    <string name="state_live_inactive">Désactivée</string>
+    <string name="state_busy_working">Analyse en cours, veuillez patienter</string>
+
+    <!-- Onglet 1 : Dernière annonce & historique -->
+    <string name="section_latest_result">Dernière annonce</string>
+    <string name="latest_result_empty">Aucune description ni aucun texte pour le moment. Touchez Décrire la scène, Lire le texte ou utilisez vos lunettes.</string>
+    <string name="source_ocr_photo">OCR hors ligne · Photo</string>
+    <string name="source_vlm_photo">IA visuelle · Photo</string>
+    <string name="source_ocr_live">OCR hors ligne · Direct</string>
+    <string name="source_vlm_live">IA visuelle · Direct</string>
+    <string name="source_live_photo">Photo HD pendant le direct</string>
+    <string name="source_voice_ai">IA locale · Voix</string>
+    <string name="source_system">Système</string>
+    <string name="backend_answered_by">Moteur : %1$s</string>
+    <string name="btn_repeat_announcement">Répéter</string>
+    <string name="cd_repeat_announcement">Répéter la dernière annonce à voix haute</string>
+    <string name="btn_copy_announcement">Copier</string>
+    <string name="cd_copy_announcement">Copier la dernière annonce dans le presse-papiers</string>
+    <string name="copied_feedback">Copié dans le presse-papiers</string>
+    <string name="btn_show_history">Afficher l’historique récent (%1$d)</string>
+    <string name="btn_hide_history">Masquer l’historique récent</string>
+    <string name="cd_replay_history_item">Relire cet élément à voix haute</string>
+
+    <!-- Onglet 1 : Paramètres vision en direct -->
+    <string name="section_live_settings">Paramètres de la vision en direct</string>
+    <string name="live_mode_label">Moteur d’analyse en direct</string>
+    <string name="live_mode_ocr">Lecteur de texte hors ligne (OCR)</string>
+    <string name="live_mode_ocr_desc" formatted="false">OCR ML Kit 100 % sur l’appareil, ultra-rapide, lit panneaux et étiquettes en continu.</string>
+    <string name="live_mode_hybrid_vlm">VLM hybride intégré (AICore → LiteRT-LM)</string>
+    <string name="live_mode_hybrid_vlm_desc">Guidage spatial direct en processus sans surcoût HTTP. Repli automatique sur l’OCR hors ligne.</string>
+    <string name="live_mode_external_vlm">Serveur VLM externe</string>
+    <string name="live_mode_external_vlm_desc">Envoie les images en direct vers votre serveur VLM externe compatible OpenAI. Repli automatique sur l’OCR.</string>
+    <string name="live_interval_label">Intervalle d’analyse : %1$.1f secondes</string>
+    <string name="live_interval_state">%1$.1f secondes</string>
+    <string name="cd_decrease_interval">Réduire l’intervalle d’analyse de 0,5 seconde</string>
+    <string name="cd_increase_interval">Augmenter l’intervalle d’analyse de 0,5 seconde</string>
+
+    <!-- Onglet 1 : Commandes lunettes & audio -->
+    <string name="section_hands_free">Commandes des lunettes et audio</string>
+    <string name="toggle_glasses_gestures">Gestes sur les lunettes</string>
+    <string name="toggle_glasses_gestures_desc">Déclenchez une photo ou la vision en direct depuis le pavé tactile de la branche.</string>
+    <string name="label_photo_gesture">Geste photo HD</string>
+    <string name="label_live_gesture">Geste vision en direct</string>
+    <string name="label_default_photo_mode">Action du geste photo</string>
+    <string name="gesture_touchpad_triple_tap">Triple tapotement pavé tactile</string>
+    <string name="gesture_touchpad_double_tap">Double tapotement pavé tactile</string>
+    <string name="gesture_action_button_press">Appui bouton d’action</string>
+    <string name="gesture_touchpad_palm_hold">Maintien paume pavé tactile</string>
+    <string name="gesture_touchpad_tap_hold">Appui maintenu pavé tactile</string>
+    <string name="gesture_action_double_press">Double appui bouton d’action</string>
+    <string name="toggle_ocr_vlm_fallback">Repli IA si l’OCR est vide</string>
+    <string name="toggle_ocr_vlm_fallback_desc">Si l’OCR hors ligne ne trouve aucun texte, interroger le moteur d’IA visuelle actif.</string>
+    <string name="toggle_phone_tts_fallback">Repli haut-parleur téléphone</string>
+    <string name="toggle_phone_tts_fallback_desc">Parler sur le téléphone si la voix des lunettes est indisponible.</string>
+    <string name="toggle_always_phone_tts">Toujours parler sur le téléphone</string>
+    <string name="toggle_always_phone_tts_desc">Lire également chaque résultat sur le haut-parleur du téléphone.</string>
+    <string name="toggle_haptic_feedback">Confirmations haptiques</string>
+    <string name="toggle_haptic_feedback_desc">Vibrer brièvement au début de la capture, à la fin et lors du mode direct.</string>
+
+    <!-- Onglet 1 : Commandes vocales -->
+    <string name="section_voice_commands">Commandes vocales mains libres</string>
+    <string name="voice_commands_intro">Prononcez l’une de ces phrases après « Hey Meta » :</string>
+    <string name="voice_cmd_describe">« Hey Meta, vision décris » — Décrire ce qui se trouve devant vous</string>
+    <string name="voice_cmd_read">« Hey Meta, vision lis » — Lire panneaux, étiquettes ou documents</string>
+    <string name="voice_cmd_live_start">« Hey Meta, vision en direct » — Démarrer le guidage continu</string>
+    <string name="voice_cmd_live_stop">« Hey Meta, stop vision » — Arrêter le guidage continu</string>
+    <string name="voice_cmd_local_ai">« Hey Meta, ia locale … » ou « nano … » — Interroger votre IA sur l’appareil</string>
+
+    <!-- Onglet 1 : Serveur VLM externe optionnel (repliable) -->
+    <string name="section_external_vlm">Serveur VLM externe optionnel</string>
+    <string name="external_vlm_status_off">IA hybride intégrée active (zéro surcoût HTTP)</string>
+    <string name="external_vlm_status_on">Remplacement VLM externe actif (%1$s)</string>
+    <string name="state_expanded">Déplié</string>
+    <string name="state_collapsed">Replié</string>
+    <string name="toggle_external_vlm_override">Utiliser le VLM externe pour les photos HD</string>
+    <string name="toggle_external_vlm_override_desc">Désactivé par défaut (recommandé : IA hybride intégrée). Activez uniquement pour diriger la Vision HD vers un serveur OpenAI distant ou LAN.</string>
+    <string name="field_vlm_url">URL de base externe</string>
+    <string name="field_vlm_model">Nom du modèle</string>
+    <string name="field_vlm_api_key">Clé API optionnelle</string>
+    <string name="field_vlm_api_key_placeholder">Laisser vide si le serveur ne demande pas de clé</string>
+    <string name="cd_show_api_key">Afficher la clé API</string>
+    <string name="cd_hide_api_key">Masquer la clé API</string>
+    <string name="api_key_saved_badge">Clé API chiffrée dans Android Keystore</string>
+    <string name="btn_save_vlm">Enregistrer le VLM externe</string>
+    <string name="btn_test_vlm">Tester la connexion</string>
+    <string name="btn_clear_api_key">Effacer la clé</string>
+    <string name="vlm_settings_saved">Paramètres du VLM externe enregistrés.</string>
+    <string name="vlm_key_cleared">Clé API enregistrée supprimée.</string>
+    <string name="vlm_test_running">Test du serveur VLM externe…</string>
+    <string name="vlm_test_ok">VLM externe accessible (HTTP %1$d).</string>
+    <string name="vlm_test_failed">VLM externe inaccessible : %1$s</string>
+
+    <!-- Onglet 2 : Serveur OpenAI local -->
+    <string name="server_card_title">Serveur OpenAI local</string>
+    <string name="server_status_running">Actif en boucle locale</string>
+    <string name="server_status_stopped">Arrêté</string>
+    <string name="server_status_starting">Démarrage…</string>
+    <string name="server_status_error">Erreur : %1$s</string>
+    <string name="server_toggle_start">Démarrer le service</string>
+    <string name="server_toggle_stop">Arrêter le service</string>
+    <string name="server_url_label">URL du serveur</string>
+    <string name="server_copy_url">Copier l’URL</string>
+    <string name="server_url_copied">Copié : %1$s</string>
+    <string name="server_port_label">Port</string>
+    <string name="server_port_apply">Appliquer</string>
+    <string name="server_port_invalid">Le port doit être compris entre 1024 et 65535</string>
+    <string name="server_guide_title">Configurer dans Visor (2 étapes)</string>
+    <string name="server_guide_step1">1. Ouvrez Visor → Assistant → Serveur personnalisé et collez l’URL ci-dessus.</string>
+    <string name="server_guide_step2">2. Définissez le modèle sur visor-hybrid (ou aicore-gemini-nano / litertlm-local). Aucune clé API requise.</string>
+    <string name="server_security_note">Lié strictement à 127.0.0.1 — jamais exposé sur le Wi-Fi ou le réseau local.</string>
+
+    <!-- Onglet 2 : Routage hybride -->
+    <string name="routing_card_title">Routage hybride</string>
+    <string name="routing_policy_auto">Auto</string>
+    <string name="routing_policy_local">Local uniquement</string>
+    <string name="routing_policy_aicore">AICore uniquement</string>
+    <string name="routing_desc_auto">Utilise Android AICore (Gemini Nano) quand l’écran est déverrouillé, puis bascule automatiquement vers LiteRT-LM écran verrouillé, éteint ou non pris en charge.</string>
+    <string name="routing_desc_local">Exécute toujours LiteRT-LM en local, que l’écran soit allumé ou verrouillé.</string>
+    <string name="routing_desc_aicore">Utilise toujours Android AICore (Gemini Nano). Échoue lorsque l’écran est verrouillé.</string>
+    <string name="routing_last_turn_label">Télémétrie en direct · Dernier tour</string>
+    <string name="routing_no_turns_yet">Aucune inférence pour le moment</string>
+    <string name="routing_stats_format">%1$s · %2$d ms · %3$.1f car./s</string>
+    <string name="routing_fallback_reason">Repli : %1$s</string>
+
+    <!-- Onglet 2 : Android AICore -->
+    <string name="aicore_card_title">Android AICore (Gemini Nano)</string>
+    <string name="aicore_status_checking">Vérification de la disponibilité…</string>
+    <string name="aicore_status_ready">Disponible (%1$s)</string>
+    <string name="aicore_status_ready_locked">Disponible (%1$s) · Écran verrouillé</string>
+    <string name="aicore_status_downloadable">Prêt à télécharger</string>
+    <string name="aicore_status_downloading">Téléchargement de Gemini Nano…</string>
+    <string name="aicore_status_downloading_progress">Téléchargement de Gemini Nano (%1$d %%)</string>
+    <string name="aicore_status_unsupported">Non pris en charge sur cet appareil</string>
+    <string name="aicore_status_unavailable">Indisponible : %1$s</string>
+    <string name="aicore_btn_download">Télécharger Gemini Nano</string>
+    <string name="screen_state_unlocked">Écran déverrouillé</string>
+    <string name="screen_state_locked">Écran verrouillé</string>
+
+    <!-- Onglet 2 : Gestionnaire de modèles LiteRT-LM -->
+    <string name="litert_card_title">Modèles locaux LiteRT-LM</string>
+    <string name="litert_status_idle">Aucun modèle chargé</string>
+    <string name="litert_status_loading">Chargement de %1$s (%2$s)…</string>
+    <string name="litert_status_ready">Chargé : %1$s (%2$s)</string>
+    <string name="litert_status_error">Erreur de chargement : %1$s</string>
+    <string name="litert_vision_badge">Vision</string>
+    <string name="litert_text_badge">Texte</string>
+    <string name="litert_gated_badge">Jeton HF</string>
+    <string name="litert_public_badge">Public</string>
+    <string name="litert_backend_label">Accélérateur</string>
+    <string name="litert_backend_gpu">GPU (repli CPU auto)</string>
+    <string name="litert_backend_cpu">CPU</string>
+    <string name="litert_btn_import">Importer un fichier .litertlm</string>
+    <string name="litert_btn_unload">Décharger</string>
+    <string name="litert_btn_load">Charger</string>
+    <string name="litert_btn_active">Actif</string>
+    <string name="litert_installed_title">Modèles installés</string>
+    <string name="litert_no_models">Aucun modèle .litertlm local. Importez un fichier ou téléchargez un modèle multimodal ci-dessous (ex. Gemma 4 E2B IT) pour la Vision hors ligne et écran verrouillé.</string>
+    <string name="litert_presets_title">Catalogue recommandé</string>
+    <string name="litert_custom_url_title">Téléchargement par URL directe</string>
+    <string name="litert_custom_url_hint">https://…/modele.litertlm</string>
+    <string name="litert_token_hint">Jeton Bearer optionnel (dépôts Hugging Face protégés)</string>
+    <string name="litert_btn_download">Télécharger</string>
+    <string name="litert_btn_cancel">Annuler</string>
+    <string name="litert_transfer_importing">Importation de %1$s…</string>
+    <string name="litert_transfer_downloading">Téléchargement de %1$s…</string>
+    <string name="litert_transfer_progress">%1$s / %2$s (%3$d %%)</string>
+    <string name="litert_transfer_progress_unknown">%1$s téléchargés</string>
+    <string name="litert_transfer_error">Échec du transfert : %1$s</string>
+    <string name="litert_delete_confirm_title">Supprimer le modèle local ?</string>
+    <string name="litert_delete_confirm_body">Supprimer %1$s du stockage de l’application ? Cette action est irréversible.</string>
+    <string name="litert_confirm_delete">Supprimer</string>
+    <string name="litert_confirm_cancel">Annuler</string>
+
+    <!-- Onglet 2 : Test rapide -->
+    <string name="test_card_title">Test rapide</string>
+    <string name="test_prompt_hint">Posez une question pour tester AICore vs LiteRT-LM…</string>
+    <string name="test_btn_send">Exécuter</string>
+    <string name="test_btn_cancel">Arrêter</string>
+    <string name="test_running">Génération en cours…</string>
+    <string name="test_default_prompt">En une courte phrase, confirme que tu fonctionnes localement sur mon téléphone.</string>
+
+    <!-- Onglet 2 : Connexion & Scopes Visor VDK -->
+    <string name="vdk_card_title">Connexion et autorisations Visor VDK</string>
+    <string name="vdk_status_not_installed">Visor non installé</string>
+    <string name="vdk_status_disconnected">Déconnecté</string>
+    <string name="vdk_status_connecting">Connexion…</string>
+    <string name="vdk_status_connected">Connecté</string>
+    <string name="vdk_status_error">Erreur : %1$s</string>
+    <string name="vdk_scopes_none">Aucune autorisation accordée</string>
+    <string name="vdk_btn_request_scopes">Demander les autorisations</string>
+    <string name="vdk_btn_connect">Connecter</string>
+    <string name="vdk_btn_disconnect">Déconnecter</string>
+    <string name="vdk_voice_hint">Une seule session VDK gère Caméra, Commandes, État et déclencheurs vocaux (« vision », « décris », « lis », « vision en direct », « ia locale », « nano »).</string>
+
+    <!-- Notification unifiée du service -->
+    <string name="notif_channel_name">Service Visor AI Vision</string>
+    <string name="notif_channel_desc">Maintient le serveur OpenAI local, les moteurs IA hybrides, les gestes, les commandes vocales et la vision en direct actifs de façon fiable.</string>
+    <string name="notif_title_idle">Visor AI Vision actif</string>
+    <string name="notif_title_live">Vision en direct active</string>
+    <string name="notif_title_busy">Analyse de la caméra en cours…</string>
+    <string name="notif_body_running">Serveur %1$s · %2$s</string>
+    <string name="notif_body_live_ocr">OCR hors ligne en direct · %1$s</string>
+    <string name="notif_body_live_vlm">Guidage IA en direct · %1$s</string>
+    <string name="notif_body_starting">Démarrage du service Visor AI Vision…</string>
+    <string name="notif_action_describe">Décrire</string>
+    <string name="notif_action_live_start">Lancer direct</string>
+    <string name="notif_action_live_stop">Arrêter direct</string>
+    <string name="notif_action_stop">Arrêter</string>
+
+    <!-- Repli & messages d’erreur -->
+    <string name="reason_screen_locked">Écran verrouillé ou éteint → LiteRT-LM</string>
+    <string name="reason_aicore_unavailable">AICore indisponible → LiteRT-LM</string>
+    <string name="reason_aicore_downloading">AICore en cours de téléchargement → LiteRT-LM</string>
+    <string name="reason_aicore_background_blocked">AICore bloqué en arrière-plan → LiteRT-LM</string>
+    <string name="reason_aicore_image_unsupported">Image refusée par AICore → LiteRT-LM</string>
+    <string name="reason_aicore_error">Erreur AICore → LiteRT-LM</string>
+    <string name="error_no_backend_ready">Aucun moteur IA local n’est prêt. Déverrouillez l’écran pour Gemini Nano ou chargez un modèle .litertlm dans l’onglet IA Locale.</string>
+    <string name="error_litert_not_loaded">Aucun modèle LiteRT-LM n’est chargé. Importez ou téléchargez un modèle .litertlm dans l’onglet IA Locale.</string>
+    <string name="error_aicore_locked">Android AICore ne peut pas s’exécuter écran verrouillé. Passez le routage sur Auto et chargez un modèle LiteRT-LM.</string>
+    <string name="error_aicore_unavailable">Android AICore (Gemini Nano) n’est pas disponible sur cet appareil.</string>
+    <string name="error_aicore_not_downloaded">Gemini Nano n’est pas encore téléchargé. Touchez Télécharger Gemini Nano dans l’onglet IA Locale.</string>
+    <string name="error_vision_not_supported_model">Le modèle LiteRT-LM chargé (%1$s) ne gère que le texte. Chargez un modèle multimodal (ex. Gemma 4 E2B IT) pour la Vision.</string>
+
+    <!-- Messages vocaux / opérationnels -->
+    <string name="spoken_no_text_detected">Aucun texte détecté.</string>
+    <string name="spoken_vlm_unavailable_ocr_fallback">IA visuelle indisponible. Texte lu : %1$s</string>
+    <string name="spoken_vlm_unavailable_no_text">Aucun moteur d’IA visuelle n’est prêt et aucun texte n’a été détecté. Chargez un modèle multimodal dans IA Locale ou vérifiez vos réglages.</string>
+    <string name="spoken_vlm_error_ocr_fallback">Erreur de l’IA visuelle. Texte lu : %1$s</string>
+    <string name="spoken_vlm_error_no_text">Erreur de l’IA visuelle : %1$s</string>
+    <string name="spoken_photo_failed">Impossible de prendre la photo : %1$s</string>
+    <string name="spoken_photo_no_uri">La photo a été prise sur les lunettes, mais n’a pas pu être importée sur le téléphone.</string>
+    <string name="spoken_scope_camera_missing">L’autorisation caméra manque dans Visor. Ouvrez Visor AI Vision pour l’accorder.</string>
+    <string name="spoken_glasses_not_connected">Vos lunettes connectées ne sont pas connectées.</string>
+    <string name="spoken_live_started_ocr">Lecture de texte hors ligne en direct démarrée.</string>
+    <string name="spoken_live_started_vlm">Guidage visuel IA en direct démarré.</string>
+    <string name="spoken_live_stopped">Vision en direct arrêtée.</string>
+    <string name="spoken_live_already_running">La vision en direct est déjà active.</string>
+    <string name="spoken_live_vlm_fallback_notice">IA visuelle indisponible. Passage du mode direct en lecture de texte hors ligne.</string>
+    <string name="spoken_live_ended_reason">Vision en direct arrêtée : %1$s.</string>
+    <string name="spoken_busy_try_again">Une analyse photo est déjà en cours. Veuillez patienter un instant.</string>
+    <string name="spoken_visor_missing">Visor n’est pas installé sur ce téléphone.</string>
+    <string name="spoken_local_ai_timeout">L’IA locale a dépassé le délai. Veuillez réessayer.</string>
+
+    <!-- Raisons d’arrêt du direct -->
+    <string name="reason_in_case">les lunettes sont dans leur étui</string>
+    <string name="reason_wifi_off">le Wi-Fi du téléphone est désactivé</string>
+    <string name="reason_wifi_direct_denied">l’autorisation Wi-Fi Direct a été refusée</string>
+    <string name="reason_wifi_busy">le Wi-Fi est occupé par un transfert</string>
+    <string name="reason_vpn">un VPN bloque la liaison Wi-Fi des lunettes</string>
+    <string name="reason_stopped">arrêté par l’utilisateur</string>
+    <string name="reason_not_connected">les lunettes ne sont pas connectées</string>
+    <string name="reason_visor_gone">Visor a redémarré</string>
+    <string name="reason_generic">flux caméra indisponible</string>
+
+    <!-- Activité lancement vocal -->
+    <string name="voice_launch_title">Voix Visor AI Vision</string>
+    <string name="voice_launch_processing">Traitement de votre demande…</string>
+    <string name="voice_launch_open_app">Ouvrir Visor AI Vision</string>
+
+    <!-- Descriptions d’accessibilité -->
+    <string name="cd_copy_url">Copier l’URL du serveur local</string>
+    <string name="cd_refresh_aicore">Actualiser le statut Android AICore</string>
+    <string name="cd_delete_model">Supprimer %1$s</string>
+    <string name="cd_download_preset">Télécharger %1$s</string>
+    <string name="cd_toggle_token_visibility">Afficher ou masquer le jeton</string>
+</resources>
