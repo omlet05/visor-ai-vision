@@ -3,14 +3,19 @@ package com.visorapps.aivision.domain
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
+import com.visorapps.aivision.astra.SceneSensitivity
+import com.visorapps.aivision.astra.TargetLanguage
+import com.visorapps.aivision.live.GeminiLiveConfig
+import com.visorapps.aivision.live.GeminiLivePersona
+import com.visorapps.aivision.live.GeminiLiveVoice
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.roundToInt
 
 /**
- * Unified reactive settings store for both Local AI engines/server and Accessibility Vision.
- * Never persists Hugging Face tokens on disk; delegates optional external VLM API keys to [SecretStore].
+ * Unified reactive settings store for Local AI engines/server, Astra Local, Gemini Live,
+ * and Accessibility Vision. API keys are delegated strictly to [SecretStore] (Android Keystore).
  */
 class AppSettingsStore(
     context: Context,
@@ -112,6 +117,84 @@ class AppSettingsStore(
         refresh()
     }
 
+    // --- Astra Local & Android XR UX settings ---
+
+    fun setSmartFrameGating(enabled: Boolean) {
+        prefs.edit { putBoolean(KEY_SMART_FRAME_GATING, enabled) }
+        refresh()
+    }
+
+    fun setSceneSensitivity(sensitivity: SceneSensitivity) {
+        prefs.edit { putString(KEY_SCENE_SENSITIVITY, sensitivity.wireName) }
+        refresh()
+    }
+
+    fun setEarconsEnabled(enabled: Boolean) {
+        prefs.edit { putBoolean(KEY_EARCONS_ENABLED, enabled) }
+        refresh()
+    }
+
+    fun setStreamingSentenceSpeech(enabled: Boolean) {
+        prefs.edit { putBoolean(KEY_STREAMING_SENTENCE_SPEECH, enabled) }
+        refresh()
+    }
+
+    fun setAutoPauseUnwornOrThermal(enabled: Boolean) {
+        prefs.edit { putBoolean(KEY_AUTO_PAUSE_UNWORN_THERMAL, enabled) }
+        refresh()
+    }
+
+    fun setTargetLanguage(language: TargetLanguage) {
+        prefs.edit { putString(KEY_TARGET_LANGUAGE, language.code) }
+        refresh()
+    }
+
+    // --- Gemini Live (Astra Cloud) settings ---
+
+    fun setGeminiLiveModel(model: String) {
+        val clean = model.trim().ifEmpty { GeminiLiveConfig.DEFAULT_MODEL }
+        prefs.edit { putString(KEY_GEMINI_LIVE_MODEL, clean) }
+        refresh()
+    }
+
+    fun setGeminiLiveVoice(voiceWireName: String) {
+        val clean = GeminiLiveVoice.fromWireName(voiceWireName).wireName
+        prefs.edit { putString(KEY_GEMINI_LIVE_VOICE, clean) }
+        refresh()
+    }
+
+    fun setGeminiLivePersona(persona: GeminiLivePersona) {
+        prefs.edit { putString(KEY_GEMINI_LIVE_PERSONA, persona.name) }
+        refresh()
+    }
+
+    fun setGeminiLiveEnableVision(enabled: Boolean) {
+        prefs.edit { putBoolean(KEY_GEMINI_LIVE_VISION, enabled) }
+        refresh()
+    }
+
+    fun setGeminiLiveGoogleSearch(enabled: Boolean) {
+        prefs.edit { putBoolean(KEY_GEMINI_LIVE_SEARCH, enabled) }
+        refresh()
+    }
+
+    fun setGeminiLiveBargeIn(enabled: Boolean) {
+        prefs.edit { putBoolean(KEY_GEMINI_LIVE_BARGE_IN, enabled) }
+        refresh()
+    }
+
+    fun setGeminiLiveApiKey(rawKey: String?) {
+        secretStore.setGeminiLiveApiKey(rawKey)
+        refresh()
+    }
+
+    fun clearGeminiLiveApiKey() {
+        secretStore.clearGeminiLiveApiKey()
+        refresh()
+    }
+
+    fun loadGeminiLiveApiKey(): String? = secretStore.getGeminiLiveApiKey()
+
     // --- Optional External VLM override ---
 
     fun setUseExternalVlmOverride(enabled: Boolean) {
@@ -159,6 +242,13 @@ class AppSettingsStore(
         val interval = prefs.getFloat(KEY_LIVE_INTERVAL, AppSettings.DEFAULT_LIVE_INTERVAL_SECONDS)
             .coerceIn(AppSettings.MIN_LIVE_INTERVAL_SECONDS, AppSettings.MAX_LIVE_INTERVAL_SECONDS)
 
+        val targetLang = TargetLanguage.fromCode(prefs.getString(KEY_TARGET_LANGUAGE, null))
+            ?: TargetLanguage.defaultForLocale()
+
+        val geminiPersonaName = prefs.getString(KEY_GEMINI_LIVE_PERSONA, GeminiLivePersona.ACCESSIBILITY.name)
+        val geminiPersona = GeminiLivePersona.entries.firstOrNull { it.name == geminiPersonaName }
+            ?: GeminiLivePersona.ACCESSIBILITY
+
         return AppSettings(
             serverPort = port,
             routingPolicy = RoutingPolicy.fromWireName(prefs.getString(KEY_ROUTING_POLICY, null)),
@@ -181,6 +271,24 @@ class AppSettingsStore(
                 GestureTrigger.TOUCHPAD_PALM_HOLD,
             ),
             defaultPhotoMode = defaultPhotoMode,
+            smartFrameGating = prefs.getBoolean(KEY_SMART_FRAME_GATING, true),
+            sceneSensitivity = SceneSensitivity.fromWireName(prefs.getString(KEY_SCENE_SENSITIVITY, null)),
+            earconsEnabled = prefs.getBoolean(KEY_EARCONS_ENABLED, true),
+            streamingSentenceSpeech = prefs.getBoolean(KEY_STREAMING_SENTENCE_SPEECH, true),
+            autoPauseUnwornOrThermal = prefs.getBoolean(KEY_AUTO_PAUSE_UNWORN_THERMAL, true),
+            targetLanguage = targetLang,
+            geminiLiveModel = prefs.getString(KEY_GEMINI_LIVE_MODEL, GeminiLiveConfig.DEFAULT_MODEL)
+                ?.trim()
+                ?.ifEmpty { GeminiLiveConfig.DEFAULT_MODEL }
+                ?: GeminiLiveConfig.DEFAULT_MODEL,
+            geminiLiveVoice = GeminiLiveVoice.fromWireName(
+                prefs.getString(KEY_GEMINI_LIVE_VOICE, GeminiLiveVoice.PUCK.wireName),
+            ).wireName,
+            geminiLivePersona = geminiPersona,
+            geminiLiveEnableVision = prefs.getBoolean(KEY_GEMINI_LIVE_VISION, true),
+            geminiLiveGoogleSearch = prefs.getBoolean(KEY_GEMINI_LIVE_SEARCH, false),
+            geminiLiveBargeIn = prefs.getBoolean(KEY_GEMINI_LIVE_BARGE_IN, true),
+            hasGeminiLiveApiKey = secretStore.hasGeminiLiveApiKey(),
             useExternalVlmOverride = prefs.getBoolean(KEY_USE_EXTERNAL_VLM, false),
             externalVlmBaseUrl = prefs.getString(KEY_EXTERNAL_VLM_URL, AppSettings.DEFAULT_EXTERNAL_VLM_URL)
                 ?.trim()
@@ -213,6 +321,20 @@ class AppSettingsStore(
         const val KEY_PHOTO_GESTURE = "photo_gesture"
         const val KEY_LIVE_GESTURE = "live_gesture"
         const val KEY_DEFAULT_PHOTO_MODE = "default_photo_mode"
+
+        const val KEY_SMART_FRAME_GATING = "smart_frame_gating"
+        const val KEY_SCENE_SENSITIVITY = "scene_sensitivity"
+        const val KEY_EARCONS_ENABLED = "earcons_enabled"
+        const val KEY_STREAMING_SENTENCE_SPEECH = "streaming_sentence_speech"
+        const val KEY_AUTO_PAUSE_UNWORN_THERMAL = "auto_pause_unworn_thermal"
+        const val KEY_TARGET_LANGUAGE = "target_language"
+
+        const val KEY_GEMINI_LIVE_MODEL = "gemini_live_model"
+        const val KEY_GEMINI_LIVE_VOICE = "gemini_live_voice"
+        const val KEY_GEMINI_LIVE_PERSONA = "gemini_live_persona"
+        const val KEY_GEMINI_LIVE_VISION = "gemini_live_enable_vision"
+        const val KEY_GEMINI_LIVE_SEARCH = "gemini_live_google_search"
+        const val KEY_GEMINI_LIVE_BARGE_IN = "gemini_live_barge_in"
 
         const val KEY_USE_EXTERNAL_VLM = "use_external_vlm_override"
         const val KEY_EXTERNAL_VLM_URL = "external_vlm_base_url"

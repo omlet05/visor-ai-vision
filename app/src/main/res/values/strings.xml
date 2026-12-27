@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Visor AI Vision</string>
-    <string name="app_tagline">Hands-free hybrid AI &amp; visual assistance for Meta smart glasses</string>
+    <string name="app_tagline">Hands-free Astra hybrid AI &amp; visual assistance for Meta smart glasses</string>
 
     <!-- Bottom Navigation Tabs -->
     <string name="tab_vision">Vision</string>
@@ -28,19 +28,25 @@
     <string name="ai_badge_hybrid_litert">AI: LiteRT-LM (%1$s)</string>
     <string name="ai_badge_hybrid_ocr_only">AI: Offline OCR only (setup VLM in Local AI)</string>
     <string name="ai_badge_external_vlm">AI: External VLM (%1$s)</string>
+    <string name="ai_badge_gemini_live">AI: Gemini Live (%1$s)</string>
 
     <!-- Scopes & Permissions -->
     <plurals name="btn_grant_scopes">
         <item quantity="one">Grant Visor Permissions (%1$d missing)</item>
         <item quantity="other">Grant Visor Permissions (%1$d missing)</item>
     </plurals>
+    <string name="btn_grant_optional_scopes">Grant Optional Astra Scopes</string>
     <string name="btn_manage_scopes">Review Visor Permissions</string>
-    <string name="scopes_all_granted">All Visor permissions granted (Camera, Inputs, Voice, State)</string>
+    <string name="scopes_all_granted">All Visor permissions granted (Core + Motion, Assistant, Mic)</string>
     <string name="scopes_missing_detail">Missing permissions: %1$s</string>
+    <string name="scopes_optional_missing_detail">Core Vision ready · Optional Astra scopes not yet granted: %1$s</string>
     <string name="scope_camera">Camera</string>
     <string name="scope_inputs">Glasses Inputs</string>
     <string name="scope_voice">Glasses Voice</string>
     <string name="scope_state">Glasses State</string>
+    <string name="scope_motion">Motion (Gyro)</string>
+    <string name="scope_assistant">Assistant Tools</string>
+    <string name="scope_microphone">Microphone</string>
     <string name="btn_allow_notifications">Allow Notifications</string>
     <string name="notification_permission_hint">Enable notifications so Visor AI Vision keeps the local AI server, glasses gestures, and real-time vision active in the background.</string>
 
@@ -50,27 +56,43 @@
     <string name="btn_describe_scene_sub_external">HD photo · External VLM override</string>
     <string name="btn_read_text">Read Text</string>
     <string name="btn_read_text_sub">HD photo · Instant offline OCR</string>
+    <string name="btn_translate_sign">Translate Sign</string>
+    <string name="btn_translate_sign_sub">HD photo · Offline OCR + translate to %1$s</string>
     <string name="btn_start_live">Start Real-Time Vision</string>
-    <string name="btn_start_live_sub">Continuous guidance from live camera</string>
+    <string name="btn_start_live_sub">Continuous smart-gated guidance from live camera</string>
     <string name="btn_stop_live">Stop Real-Time Vision</string>
     <plurals name="btn_stop_live_sub">
         <item quantity="one">Live active · %1$d analysis</item>
         <item quantity="other">Live active · %1$d analyses</item>
     </plurals>
+    <string name="btn_start_gemini_live">Start Gemini Live (Astra)</string>
+    <string name="btn_stop_gemini_live">Stop Gemini Live</string>
+    <string name="btn_gemini_live_running_sub">Full-duplex audio + vision active (%1$s)</string>
+    <string name="btn_gemini_live_ready_sub">Full-duplex voice + 1 FPS vision · %1$s (%2$s)</string>
+    <string name="btn_gemini_live_needs_key_sub">Configure your Gemini API key below to enable Astra Cloud</string>
+    <string name="btn_start_voice_translate">Start Voice Translate</string>
+    <string name="btn_stop_voice_translate">Stop Voice Translate</string>
+    <string name="btn_voice_translate_sub">Offline spoken interpreter into %1$s</string>
     <string name="btn_live_hd_photo">Take HD Photo Now</string>
     <string name="btn_live_hd_photo_sub">Detailed read without stopping live stream</string>
     <string name="state_live_active">Active</string>
     <string name="state_live_inactive">Off</string>
     <string name="state_busy_working">Working, please wait</string>
+    <string name="banner_xr_guardrail_paused">Live vision auto-paused: %1$s.</string>
 
     <!-- Tab 1: Latest Announcement & History -->
     <string name="section_latest_result">Latest Announcement</string>
-    <string name="latest_result_empty">No description or text yet. Press Describe Scene, Read Text, or use your glasses.</string>
+    <string name="latest_result_empty">No description or text yet. Press Describe Scene, Read Text, Translate Sign, or use your glasses.</string>
     <string name="source_ocr_photo">Offline OCR · Photo</string>
     <string name="source_vlm_photo">Visual AI · Photo</string>
+    <string name="source_translate_photo">Translate · Photo</string>
     <string name="source_ocr_live">Offline OCR · Live</string>
     <string name="source_vlm_live">Visual AI · Live</string>
+    <string name="source_translate_live">Translate · Live</string>
+    <string name="source_translate_voice">Voice Translate</string>
     <string name="source_live_photo">HD Photo during Live</string>
+    <string name="source_memory_recall">Visual Memory</string>
+    <string name="source_gemini_live">Gemini Live (Astra)</string>
     <string name="source_voice_ai">Local AI · Voice</string>
     <string name="source_system">System</string>
     <string name="backend_answered_by">Backend: %1$s</string>
@@ -83,6 +105,18 @@
     <string name="btn_hide_history">Hide recent history</string>
     <string name="cd_replay_history_item">Speak this item aloud</string>
 
+    <!-- Tab 1: Visual Memory Card -->
+    <string name="section_visual_memory">Episodic Visual Memory</string>
+    <plurals name="memory_count_badge">
+        <item quantity="one">%1$d memory</item>
+        <item quantity="other">%1$d memories</item>
+    </plurals>
+    <string name="memory_empty_hint">No visual observations remembered yet. Describe scenes, read signs, or run Live Vision to build rolling 15-minute memory.</string>
+    <string name="memory_query_hint">Ask what you saw (e.g. “Where were my keys?”)…</string>
+    <string name="btn_memory_recall">Recall</string>
+    <string name="btn_memory_clear">Clear</string>
+    <string name="memory_backend_local_log">Local Visual Log</string>
+
     <!-- Tab 1: Real-Time Vision Settings -->
     <string name="section_live_settings">Real-Time Vision Settings</string>
     <string name="live_mode_label">Live Analysis Engine</string>
@@ -90,12 +124,84 @@
     <string name="live_mode_ocr_desc" formatted="false">100% on-device ML Kit OCR, ultra-fast, reads signs and labels continuously.</string>
     <string name="live_mode_hybrid_vlm">Built-in Hybrid VLM (AICore → LiteRT-LM)</string>
     <string name="live_mode_hybrid_vlm_desc">Direct in-process spatial guidance with zero HTTP overhead. Auto-falls back to offline OCR.</string>
+    <string name="live_mode_translate_camera">Live Camera Translate</string>
+    <string name="live_mode_translate_camera_desc">Continuously reads foreign signs &amp; menus offline and translates them into %1$s.</string>
+    <string name="live_mode_gemini_live">Gemini Live (Astra Cloud)</string>
+    <string name="live_mode_gemini_live_desc">Full-duplex conversational voice + 1 FPS vision with instant barge-in. Auto-falls back to Astra Local if offline.</string>
     <string name="live_mode_external_vlm">External VLM Server</string>
     <string name="live_mode_external_vlm_desc">Sends live frames to your optional external OpenAI-compatible VLM. Auto-falls back to OCR.</string>
     <string name="live_interval_label">Analysis Interval: %1$.1f seconds</string>
     <string name="live_interval_state">%1$.1f seconds</string>
     <string name="cd_decrease_interval">Decrease analysis interval by 0.5 seconds</string>
     <string name="cd_increase_interval">Increase analysis interval by 0.5 seconds</string>
+
+    <!-- Tab 1: Astra Smart Vision Settings -->
+    <string name="section_astra_settings">Astra Smart Vision &amp; XR Guardrails</string>
+    <plurals name="astra_skipped_frames_badge">
+        <item quantity="one">%1$d frame skipped</item>
+        <item quantity="other">%1$d frames skipped</item>
+    </plurals>
+    <string name="toggle_smart_frame_gating">Smart Scene &amp; Gyro Gating</string>
+    <string name="toggle_smart_frame_gating_desc">Skip static scenes and blurry head turns; trigger promptly once your gaze settles.</string>
+    <string name="label_scene_sensitivity">Scene Change Sensitivity</string>
+    <string name="sensitivity_low">Low</string>
+    <string name="sensitivity_medium">Medium</string>
+    <string name="sensitivity_high">High</string>
+    <string name="toggle_earcons">Zero-Silence Audio Earcons</string>
+    <string name="toggle_earcons_desc">Play gentle harmonic cues on capture, thinking, live toggle, barge-in, and alerts.</string>
+    <string name="toggle_streaming_speech">Streaming Sentence Speech</string>
+    <string name="toggle_streaming_speech_desc">Speak each sentence as soon as local AI finishes generating it for lower latency.</string>
+    <string name="toggle_auto_pause_xr">Auto-Pause Unworn / Hot / Low Battery</string>
+    <string name="toggle_auto_pause_xr_desc" formatted="false">Automatically pause live camera &amp; Gemini Live if glasses are removed, folded, overheating, or ≤ 10% battery.</string>
+    <string name="label_target_language">Target Translation Language</string>
+
+    <!-- Tab 1: Gemini Live (Astra Cloud) Banner & Config -->
+    <string name="gemini_live_banner_title">Gemini Live (Astra Cloud)</string>
+    <string name="gemini_state_idle">Idle</string>
+    <string name="gemini_state_connecting">Connecting…</string>
+    <string name="gemini_state_listening">Listening</string>
+    <string name="gemini_state_speaking">Speaking</string>
+    <string name="gemini_state_reconnecting">Reconnecting (%1$s)…</string>
+    <string name="gemini_state_error">Error: %1$s</string>
+    <plurals name="gemini_stats_frames">
+        <item quantity="one">%1$d frame</item>
+        <item quantity="other">%1$d frames</item>
+    </plurals>
+    <plurals name="gemini_stats_audio">
+        <item quantity="one">%1$d audio pkt</item>
+        <item quantity="other">%1$d audio pkts</item>
+    </plurals>
+    <plurals name="gemini_stats_barge_in">
+        <item quantity="one">%1$d barge-in</item>
+        <item quantity="other">%1$d barge-ins</item>
+    </plurals>
+    <string name="gemini_transcript_user">You: %1$s</string>
+    <string name="gemini_transcript_assistant">Astra: %1$s</string>
+    <string name="section_gemini_live_config">Gemini Live (Astra Cloud) Settings</string>
+    <string name="gemini_key_configured_summary">API key saved · %1$s · Voice: %2$s</string>
+    <string name="gemini_key_missing_summary">No Gemini API key configured yet (tap to set up)</string>
+    <string name="field_gemini_api_key">Gemini API Key</string>
+    <string name="field_gemini_api_key_placeholder">Paste your Google AI Studio API key</string>
+    <string name="gemini_api_key_saved_badge">Gemini API key encrypted in Android Keystore</string>
+    <string name="btn_save_gemini_key">Save API Key</string>
+    <string name="gemini_key_saved_notice">Gemini API key saved securely.</string>
+    <string name="gemini_key_cleared_notice">Gemini API key removed.</string>
+    <string name="label_gemini_model">Gemini Live Model</string>
+    <string name="field_gemini_custom_model">Custom Model ID</string>
+    <string name="btn_apply_model">Apply model</string>
+    <string name="state_key_visible">API key visible</string>
+    <string name="state_key_masked">API key hidden</string>
+    <string name="label_gemini_voice">Voice</string>
+    <string name="label_gemini_persona">Persona</string>
+    <string name="gemini_persona_accessibility">Accessibility</string>
+    <string name="gemini_persona_assistant">Assistant</string>
+    <string name="gemini_persona_translate">Live Translate</string>
+    <string name="toggle_gemini_vision">Stream Camera Frames (~1 FPS)</string>
+    <string name="toggle_gemini_vision_desc">Send glasses camera frames so Astra sees what you are looking at.</string>
+    <string name="toggle_gemini_search">Google Search Grounding</string>
+    <string name="toggle_gemini_search_desc">Allow Gemini Live to look up real-time web facts during conversation.</string>
+    <string name="toggle_gemini_barge_in">Instant Barge-In</string>
+    <string name="toggle_gemini_barge_in_desc">Interrupt Astra immediately when you start speaking (turn off in noisy environments).</string>
 
     <!-- Tab 1: Glasses Controls & Audio -->
     <string name="section_hands_free">Glasses Controls &amp; Audio</string>
@@ -124,8 +230,12 @@
     <string name="voice_commands_intro">Say any of these phrases after “Hey Meta”:</string>
     <string name="voice_cmd_describe">“Hey Meta, vision describe” — Describe what is in front of you</string>
     <string name="voice_cmd_read">“Hey Meta, vision read text” — Read signs, labels, or documents</string>
+    <string name="voice_cmd_translate">“Hey Meta, translate sign” — Read and translate visible foreign text</string>
+    <string name="voice_cmd_recall">“Hey Meta, what did I see …” / “where did I put …” — Query visual memory</string>
+    <string name="voice_cmd_gemini_live">“Hey Meta, gemini live” or “astra live” — Start full-duplex Astra Cloud</string>
+    <string name="voice_cmd_voice_translate">“Hey Meta, voice translate” — Start offline spoken interpreter</string>
     <string name="voice_cmd_live_start">“Hey Meta, live vision” — Start continuous real-time guidance</string>
-    <string name="voice_cmd_live_stop">“Hey Meta, stop vision” — Stop real-time guidance</string>
+    <string name="voice_cmd_live_stop">“Hey Meta, stop vision” — Stop real-time vision, Gemini Live, or interpreter</string>
     <string name="voice_cmd_local_ai">“Hey Meta, local ai …” or “nano …” — Ask your on-device AI directly</string>
 
     <!-- Tab 1: Optional External VLM Override (Collapsible) -->
@@ -167,7 +277,7 @@
     <string name="server_port_apply">Apply</string>
     <string name="server_port_invalid">Port must be between 1024 and 65535</string>
     <string name="server_guide_title">Connect in Visor (2 steps)</string>
-    <string name="server_guide_step1">1. Open Visor → Assistant → Custom server and paste the URL above.</string>
+    <string name="server_guide_step1">1. Open Visor → Meta AI → Provider: Other and paste the URL above.</string>
     <string name="server_guide_step2">2. Set Model to visor-hybrid (or aicore-gemini-nano / litertlm-local). No API key needed.</string>
     <string name="server_security_note">Bound strictly to 127.0.0.1 — never exposed to Wi-Fi or LAN.</string>
 
@@ -218,6 +328,7 @@
     <string name="litert_installed_title">Installed models</string>
     <string name="litert_no_models">No local .litertlm models yet. Import a file or download a multimodal model below (e.g. Gemma 4 E2B IT) for lockscreen &amp; offline Vision AI.</string>
     <string name="litert_presets_title">Curated catalog</string>
+    <string name="litert_astra_recommendation">Top picks for Astra Local on Pixel Tensor G5: Gemma 4 E2B / E4B and Gemma 3n E2B / E4B (.litertlm multimodal) for full offline vision, translation, and memory recall.</string>
     <string name="litert_custom_url_title">Direct URL download</string>
     <string name="litert_custom_url_hint">https://…/model.litertlm</string>
     <string name="litert_token_hint">Optional Bearer token (for gated Hugging Face repos)</string>
@@ -252,17 +363,22 @@
     <string name="vdk_btn_request_scopes">Request Scopes</string>
     <string name="vdk_btn_connect">Connect</string>
     <string name="vdk_btn_disconnect">Disconnect</string>
-    <string name="vdk_voice_hint">Single VDK session handles Camera, Inputs, State, and Voice triggers (“vision”, “describe”, “read text”, “live vision”, “local ai”, “nano”).</string>
+    <string name="vdk_voice_hint">Single VDK session handles Core scopes (Camera, Inputs, State, Voice) and Optional Astra scopes (Motion gyro, Assistant tools, Microphone transcripts).</string>
 
     <!-- Unified Foreground Notification -->
     <string name="notif_channel_name">Visor AI Vision Service</string>
-    <string name="notif_channel_desc">Keeps the local OpenAI server, hybrid AI engines, glasses gestures, voice commands, and real-time vision running reliably.</string>
+    <string name="notif_channel_desc">Keeps the local OpenAI server, hybrid AI engines, Gemini Live, glasses gestures, voice commands, and real-time vision running reliably.</string>
     <string name="notif_title_idle">Visor AI Vision Active</string>
     <string name="notif_title_live">Real-Time Vision Active</string>
+    <string name="notif_title_gemini_live">Gemini Live (Astra) Active</string>
+    <string name="notif_title_voice_translate">Voice Translate Active</string>
     <string name="notif_title_busy">Analyzing Camera View…</string>
     <string name="notif_body_running">Server %1$s · %2$s</string>
     <string name="notif_body_live_ocr">Live offline OCR active · %1$s</string>
+    <string name="notif_body_live_translate">Live camera translation → %1$s</string>
     <string name="notif_body_live_vlm">Live AI guidance active · %1$s</string>
+    <string name="notif_body_gemini_live">Full-duplex audio + vision · %1$s</string>
+    <string name="notif_body_voice_translate">Interpreting speech into %1$s</string>
     <string name="notif_body_starting">Starting Visor AI Vision service…</string>
     <string name="notif_action_describe">Describe</string>
     <string name="notif_action_live_start">Start Live</string>
@@ -292,13 +408,30 @@
     <string name="spoken_photo_failed">Could not take a photo: %1$s</string>
     <string name="spoken_photo_no_uri">The photo was captured on the glasses, but could not be imported to the phone.</string>
     <string name="spoken_scope_camera_missing">Camera permission is missing in Visor. Open Visor AI Vision to grant it.</string>
+    <string name="spoken_scope_microphone_missing">Microphone permission is missing in Visor. Open Visor AI Vision to grant optional Astra scopes.</string>
     <string name="spoken_glasses_not_connected">Your smart glasses are not connected.</string>
     <string name="spoken_live_started_ocr">Real-time offline text reading started.</string>
     <string name="spoken_live_started_vlm">Real-time visual AI guidance started.</string>
+    <string name="spoken_live_started_translate">Real-time sign translation into %1$s started.</string>
     <string name="spoken_live_stopped">Real-time vision stopped.</string>
     <string name="spoken_live_already_running">Real-time vision is already running.</string>
     <string name="spoken_live_vlm_fallback_notice">Visual AI unavailable. Switching live mode to offline text reading.</string>
     <string name="spoken_live_ended_reason">Real-time vision stopped: %1$s.</string>
+    <string name="spoken_gemini_live_starting">Starting Gemini Live.</string>
+    <string name="spoken_gemini_live_already_running">Gemini Live is already running.</string>
+    <string name="spoken_gemini_live_stopped">Gemini Live stopped.</string>
+    <string name="spoken_gemini_live_no_api_key">Gemini API key is not configured. Open Visor AI Vision to add your key.</string>
+    <string name="spoken_gemini_live_fallback_hybrid">Gemini Live disconnected. Switching automatically to Astra Local guidance.</string>
+    <string name="spoken_gemini_live_fallback_ocr">Gemini Live disconnected. Switching automatically to offline text reading.</string>
+    <string name="spoken_voice_translate_started">Voice translation into %1$s started.</string>
+    <string name="spoken_voice_translate_already_running">Voice translation is already active.</string>
+    <string name="spoken_voice_translate_stopped">Voice translation stopped.</string>
+    <string name="spoken_voice_translate_ended">Voice translation stopped because glasses microphone transcription ended.</string>
+    <string name="spoken_xr_guardrail_paused">Live vision paused automatically: %1$s.</string>
+    <string name="guardrail_reason_folded">glasses folded</string>
+    <string name="guardrail_reason_unworn">glasses removed</string>
+    <string name="guardrail_reason_thermal">glasses overheating</string>
+    <string name="guardrail_reason_low_battery">glasses battery critically low (%1$d%%)</string>
     <string name="spoken_busy_try_again">Already analyzing a photo. Please wait a moment.</string>
     <string name="spoken_visor_missing">Visor is not installed on this phone.</string>
     <string name="spoken_local_ai_timeout">Local AI timed out. Please try again.</string>

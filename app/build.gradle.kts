@@ -12,8 +12,8 @@ android {
         applicationId = "com.visorapps.aivision"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "0.2.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -76,5 +76,8 @@ dependencies {
     implementation(libs.litertlm.android)
 
     implementation(libs.ktor.server.cio)
+    implementation(libs.okhttp)
     implementation(libs.slf4j.nop)
+
+    testImplementation("junit:junit:4.13.2")
 }

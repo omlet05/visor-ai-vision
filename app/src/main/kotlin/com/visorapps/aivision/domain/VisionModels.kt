@@ -4,10 +4,21 @@ import com.macedonga.visor.kit.protocol.InputAction
 import com.macedonga.visor.kit.protocol.InputSource
 import com.macedonga.visor.kit.protocol.Link
 import com.macedonga.visor.kit.protocol.Scope
+import com.macedonga.visor.kit.protocol.ThermalLevel
+import com.visorapps.aivision.astra.SceneSensitivity
+import com.visorapps.aivision.astra.TargetLanguage
+import com.visorapps.aivision.astra.VisualMemoryEntry
+import com.visorapps.aivision.live.GeminiLiveConfig
+import com.visorapps.aivision.live.GeminiLivePersona
+import com.visorapps.aivision.live.GeminiLiveState
+import com.visorapps.aivision.live.GeminiLiveStats
+import com.visorapps.aivision.live.GeminiLiveTranscript
+import com.visorapps.aivision.live.GeminiLiveVoice
 
 enum class PhotoAnalysisMode {
     DESCRIBE_SCENE,
     READ_TEXT,
+    TRANSLATE_TEXT,
 }
 
 enum class LiveAnalysisMode {
@@ -16,6 +27,12 @@ enum class LiveAnalysisMode {
 
     /** Direct in-process Hybrid VLM (AICore -> LiteRT-LM) with automatic offline OCR fallback. */
     HYBRID_VLM,
+
+    /** Offline ML Kit OCR + Hybrid local translation of foreign signs/menus. */
+    LIVE_TRANSLATE_CAMERA,
+
+    /** Full-duplex cloud Gemini Live (Astra) bidirectional audio + 1 FPS vision. */
+    GEMINI_LIVE,
 
     /** Optional external OpenAI-compatible VLM server with automatic offline OCR fallback. */
     EXTERNAL_VLM,
@@ -63,16 +80,23 @@ enum class ActiveOperation {
     CAPTURING_PHOTO,
     ANALYZING_OCR,
     ANALYZING_VLM,
+    TRANSLATING,
     LIVE_STARTING,
     LIVE_RUNNING,
+    GEMINI_LIVE_RUNNING,
 }
 
 enum class AnalysisSource {
     OCR_PHOTO,
     VLM_PHOTO,
+    TRANSLATE_PHOTO,
     OCR_LIVE,
     VLM_LIVE,
+    TRANSLATE_LIVE,
+    TRANSLATE_VOICE,
     LIVE_PHOTO,
+    MEMORY_RECALL,
+    GEMINI_LIVE,
     VOICE_AI,
     SYSTEM,
 }
@@ -87,6 +111,9 @@ data class GlassesSnapshot(
     val battery: Int?,
     val charging: Boolean?,
     val worn: Boolean?,
+    val folded: Boolean? = null,
+    val thermal: ThermalLevel? = null,
+    val throttling: Boolean? = null,
 )
 
 data class VisionHistoryEntry(
@@ -116,6 +143,23 @@ data class AppSettings(
     val photoGesture: GestureTrigger = GestureTrigger.TOUCHPAD_TRIPLE_TAP,
     val liveGesture: GestureTrigger = GestureTrigger.TOUCHPAD_PALM_HOLD,
     val defaultPhotoMode: PhotoAnalysisMode = PhotoAnalysisMode.DESCRIBE_SCENE,
+
+    // Astra Local & Android XR UX settings
+    val smartFrameGating: Boolean = true,
+    val sceneSensitivity: SceneSensitivity = SceneSensitivity.MEDIUM,
+    val earconsEnabled: Boolean = true,
+    val streamingSentenceSpeech: Boolean = true,
+    val autoPauseUnwornOrThermal: Boolean = true,
+    val targetLanguage: TargetLanguage = TargetLanguage.defaultForLocale(),
+
+    // Gemini Live (Astra Cloud) settings
+    val geminiLiveModel: String = GeminiLiveConfig.DEFAULT_MODEL,
+    val geminiLiveVoice: String = GeminiLiveVoice.PUCK.wireName,
+    val geminiLivePersona: GeminiLivePersona = GeminiLivePersona.ACCESSIBILITY,
+    val geminiLiveEnableVision: Boolean = true,
+    val geminiLiveGoogleSearch: Boolean = false,
+    val geminiLiveBargeIn: Boolean = true,
+    val hasGeminiLiveApiKey: Boolean = false,
 
     // Optional External VLM override (OFF by default -> Built-in Hybrid AI in-process!)
     val useExternalVlmOverride: Boolean = false,
@@ -152,6 +196,14 @@ data class VisionRuntimeState(
     val isLiveRunning: Boolean = false,
     val liveFrameCount: Int = 0,
     val liveAnalysisCount: Int = 0,
+    val smartSkippedFrames: Int = 0,
+    val voiceTranslateActive: Boolean = false,
+    val livePausedReason: String? = null,
+    val geminiLiveState: GeminiLiveState = GeminiLiveState.Idle,
+    val geminiLiveTranscript: GeminiLiveTranscript? = null,
+    val geminiLiveStats: GeminiLiveStats = GeminiLiveStats(),
+    val memoryCount: Int = 0,
+    val recentMemories: List<VisualMemoryEntry> = emptyList(),
     val lastAnnouncement: String = "",
     val lastAnnouncementSource: AnalysisSource? = null,
     val lastAnnouncementBackend: String? = null,
@@ -159,20 +211,41 @@ data class VisionRuntimeState(
     val announcementSeq: Long = 0L,
     val history: List<VisionHistoryEntry> = emptyList(),
 ) {
+    val missingCoreScopes: Set<Scope>
+        get() = CORE_SCOPES - grantedScopes
+
+    val missingOptionalScopes: Set<Scope>
+        get() = OPTIONAL_SCOPES - grantedScopes
+
     val missingScopes: Set<Scope>
         get() = REQUIRED_SCOPES - grantedScopes
+
+    val isGeminiLiveActive: Boolean
+        get() = geminiLiveState !is GeminiLiveState.Idle && geminiLiveState !is GeminiLiveState.Error
 
     val isBusyCapture: Boolean
         get() = activeOperation == ActiveOperation.CAPTURING_PHOTO ||
             activeOperation == ActiveOperation.ANALYZING_OCR ||
-            activeOperation == ActiveOperation.ANALYZING_VLM
+            activeOperation == ActiveOperation.ANALYZING_VLM ||
+            activeOperation == ActiveOperation.TRANSLATING
 
     companion object {
-        val REQUIRED_SCOPES: Set<Scope> = linkedSetOf(
+        val CORE_SCOPES: Set<Scope> = linkedSetOf(
             Scope.CAMERA,
             Scope.INPUTS,
             Scope.VOICE,
             Scope.STATE,
         )
+
+        val OPTIONAL_SCOPES: Set<Scope> = linkedSetOf(
+            Scope.MOTION,
+            Scope.ASSISTANT,
+            Scope.MICROPHONE,
+        )
+
+        val REQUIRED_SCOPES: Set<Scope> = linkedSetOf<Scope>().apply {
+            addAll(CORE_SCOPES)
+            addAll(OPTIONAL_SCOPES)
+        }
     }
 }

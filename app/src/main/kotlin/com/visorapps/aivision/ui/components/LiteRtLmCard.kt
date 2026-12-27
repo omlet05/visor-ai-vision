@@ -243,6 +243,12 @@ fun LiteRtLmCard(
             fontSize = 15.sp,
             fontWeight = FontWeight.Bold,
         )
+        Text(
+            text = stringResource(R.string.litert_astra_recommendation),
+            color = AiVisionColors.AccentCyan,
+            fontSize = 13.sp,
+            lineHeight = 19.sp,
+        )
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             presets.forEach { preset ->
                 val alreadyInstalled = installedModels.any { it.fileName == preset.fileName }

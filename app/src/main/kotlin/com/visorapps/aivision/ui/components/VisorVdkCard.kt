@@ -81,16 +81,23 @@ fun VisorVdkCard(
             }
         }
 
-        // Show all 4 unified VDK scopes clearly (granted in green, missing in amber).
+        // Show all unified VDK scopes (Core + Optional Astra scopes: granted green, missing amber).
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            VisionRuntimeState.REQUIRED_SCOPES.forEach { scope ->
+            VisionRuntimeState.CORE_SCOPES.forEach { scope ->
                 val granted = scope in runtime.grantedScopes
                 MiniTag(
                     label = scopeDisplayName(scope),
-                    accent = if (granted) AiVisionColors.AccentGreen else AiVisionColors.AccentWarn,
+                    accent = if (granted) AiVisionColors.AccentGreen else AiVisionColors.AccentDanger,
+                )
+            }
+            VisionRuntimeState.OPTIONAL_SCOPES.forEach { scope ->
+                val granted = scope in runtime.grantedScopes
+                MiniTag(
+                    label = scopeDisplayName(scope),
+                    accent = if (granted) AiVisionColors.AccentCyan else AiVisionColors.AccentWarn,
                 )
             }
         }
@@ -161,5 +168,8 @@ fun scopeDisplayName(scope: Scope): String = when (scope) {
     Scope.INPUTS -> stringResource(R.string.scope_inputs)
     Scope.VOICE -> stringResource(R.string.scope_voice)
     Scope.STATE -> stringResource(R.string.scope_state)
+    Scope.MOTION -> stringResource(R.string.scope_motion)
+    Scope.ASSISTANT -> stringResource(R.string.scope_assistant)
+    Scope.MICROPHONE -> stringResource(R.string.scope_microphone)
     else -> scope.id
 }

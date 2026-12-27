@@ -1,54 +1,74 @@
-# Visor AI Vision
+# Visor AI Vision — v0.2.0 (Astra Edition)
 
-**Hands-free hybrid on-device AI and visual accessibility companion for Meta smart glasses, powered by the Visor Development Kit (VDK).**
+**Hands-free Astra Local + Gemini Live multimodal AI and visual accessibility companion for Meta smart glasses, powered by the Visor Development Kit (VDK).**
 
+[![Version: 0.2.0](https://img.shields.io/badge/Version-0.2.0_Astra_Edition-FFD60A.svg)](#whats-new-in-v020-astra-edition)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Visor VDK](https://img.shields.io/badge/Visor_VDK-0.1.3-4CC9F0.svg)](https://github.com/macedonga/visor-kit)
 [![Android API 31+](https://img.shields.io/badge/Android-API_31%2B-4ADE80.svg)](https://developer.android.com)
-[![ABI arm64-v8a](https://img.shields.io/badge/ABI-arm64--v8a-FFD60A.svg)](#build-from-source)
+[![ABI arm64-v8a](https://img.shields.io/badge/ABI-arm64--v8a-9E9EAC.svg)](#build-from-source)
 
-Visor AI Vision combines **accessibility-first visual assistance for blind and low-vision wearers** with a **private, offline hybrid on-device AI engine and OpenAI-compatible loopback server** inside a single Android companion app and one persistent VDK session.
+Visor AI Vision combines **accessibility-first visual assistance for blind and low-vision wearers**, **Astra Local** (on-device smart scene/gyro gating, episodic visual memory, streaming sentence speech, live translation, and Android XR safety guardrails), **Gemini Live (Astra Cloud)** full-duplex audio+video, and a **private loopback OpenAI-compatible server** inside one Android companion app and one persistent VDK session.
 
 ---
 
-## What It Does
+## What's New in v0.2.0 (Astra Edition)
 
-| Area | Capabilities |
+- **Astra Local Pipeline (100% On-Device)**:
+  - **Smart Frame & Gyro Gating (`YuvSceneChangeDetector`)**: Sub-2 ms luminance MAD + optional `Scope.MOTION` (10 Hz glasses gyroscope) skips static scenes and blurry head turns, triggering promptly once your gaze settles.
+  - **Episodic Visual Memory (`VisualMemoryStore`)**: Rolling 15-minute (max 60 entries) memory ring buffer recording HD/Live/OCR/Translate/Gemini Live observations for grounded recall (*"Where did I put my keys?"*, *"Qu'est-ce que j'ai vu ?"*).
+  - **Streaming Sentence Speech (`StreamingSentenceBuffer` + `SpeechOut.speakStreaming`)**: Speaks each complete sentence as soon as local AI finishes generating it for low time-to-first-word latency.
+  - **Dual-Mode Offline Live Translate (`LiveTranslator`)**: Instant HD Sign Translate, continuous Live Camera Translate (`LIVE_TRANSLATE_CAMERA`), and Offline Voice Live Translate (`Scope.MICROPHONE` → `visor.voice.transcripts()`).
+  - **Zero-Silence Audio Earcons (`EarconPlayer`)**: Synthesized harmonic `AudioTrack` cues (capture, thinking, live start/stop, translate, barge-in, alert) fired synchronously before async IPC.
+- **Gemini Live (Astra Cloud) Full-Duplex Audio + Video**:
+  - Bidirectional `BidiGenerateContent` WebSocket streaming glasses microphone PCM (`LiveAudioDecoder` → 16 kHz mono resampler) + ~1 FPS camera JPEG (`LiveVideoDecoder`) with low-latency 24 kHz PCM playout (`LiveAudioPlayout`), sub-15 ms instant barge-in (toggleable), `sessionResumption`, optional Google Search grounding, `vision_recall_memory` tool bridge, and **automatic fallback to Astra Local** if cloud connectivity drops.
+  - Supports `gemini-3.8-live`, `gemini-4-live`, `gemini-3.8-live-extended-thinking`, and custom model IDs with 5 prebuilt voices (`Puck`, `Charon`, `Kore`, `Fenrir`, `Aoede`) and 3 personas (`Accessibility`, `Assistant`, `Live Translate`).
+- **Android XR Best Practices & Guided Vision**:
+  - **Guided Vision Conversational Reframing** in both Gemini Live and Astra Local prompts (tells blind/low-vision users how to re-aim their head when signs, labels, or doorways are off-center or cut off).
+  - **Wear-State, Thermal & Battery Guardrail**: Automatically pauses active Live Vision, Gemini Live, or Voice Translate when glasses are removed (`worn == false`), folded (`folded == true`), overheating (`SEVERE` / `CRITICAL` / `SHUTDOWN`), or critically low on battery (`<= 10%` and not charging).
+- **VDK Assistant Tool Bridge (`Scope.ASSISTANT`)**:
+  - Exposes `vision_recall_memory`, `vision_describe_now`, and `vision_translate_now` to Visor's assistant with graceful optional-scope degradation.
+
+---
+
+## Feature Matrix
+
+| Tab | Capabilities |
 | --- | --- |
-| **Tab 1 — Vision (Accessibility)** | - **HD Photo Analysis**: `takePhoto()` (or `takeLivePhoto()` while live streaming without interrupting the feed) with **100% offline ML Kit OCR** and **direct in-process hybrid VLM scene description** (zero HTTP overhead).<br>- **Real-Time Live Vision**: Continuous `camera.live()` stream decoded via `LiveVideoDecoder` + `YuvFrameConverter`, configurable 1.5s–8.0s cadence, in-flight guard, and Jaccard/bigram `SpeechDeduplicator` so static scenes never repeat endlessly.<br>- **Hands-Free Triggers**: Configurable debounced glasses gestures (`TRIPLE_TAP` → HD describe/read, `PALM_HOLD` → toggle Live Vision) plus cold-start and active voice triggers (`vision`, `describe`, `décris`, `read text`, `lis`, `live vision`, `stop vision`).<br>- **Accessible Output & UI**: Direct spoken replies to glasses (`voice.speak` / `voice.reply` chunked `<= 500` chars) with Android accessibility `TextToSpeech` fallback, tactile haptics, and a WCAG 2.2 AA / TalkBack-first OLED high-contrast UI (`#000000` background, `>= 76dp` primary action buttons, `LiveRegionMode.Polite`, backend attribution).<br>- **Optional External VLM Override**: Disabled by default (uses Built-in Hybrid AI in-process); optionally routes Vision to any remote or LAN OpenAI-compatible VLM with AES-256-GCM Keystore API key storage. |
-| **Tab 2 — Local AI (Hybrid Engine & Server)** | - **Loopback OpenAI-Compatible Server**: Ktor CIO server bound strictly to `http://127.0.0.1:8765/v1` (configurable port) exposing `/v1/models`, `/health`, and `/v1/chat/completions` (SSE streaming, non-streaming JSON, and multimodal `image_url` base64 payloads) for models `visor-hybrid`, `aicore-gemini-nano`, and `litertlm-local`.<br>- **Automatic Hybrid Routing**: Uses **Android AICore (Gemini Nano)** when unlocked and available, and transparently falls back to in-process **LiteRT-LM** (`.litertlm` models such as **Gemma 4 E2B IT Multimodal** or **Qwen2.5 1.5B**) when the screen is off/locked, in background, or unsupported — keeping voice & vision working **100% offline with the phone locked in your pocket**.<br>- **Built-In Model Manager**: Storage Access Framework `.litertlm` file importer, resumable HTTPS preset/custom URL downloader (optional ephemeral Hugging Face Bearer token), GPU/CPU accelerator selector with automatic CPU fallback, and model metadata inspection.<br>- **Direct Voice AI & Quick Test**: Handles `"local ai"`, `"ia locale"`, and `"nano"` voice queries through the same single VDK session, plus an in-app streaming Quick Test prompt card and live telemetry (active backend, lockscreen state, fallback reason, latency, chars/s). |
+| **Tab 1 — Vision (Accessibility + Astra)** | - **Giant `>= 76dp` Primary Actions**: Describe Scene (HD Photo), Read Text (Offline OCR), Translate Sign, Start/Stop Real-Time Vision, Start/Stop Gemini Live (Astra), Start/Stop Voice Translate, plus HD Live Photo without stopping the stream.<br>- **5 Real-Time Modes**: Offline OCR, Built-in Hybrid VLM (in-process), Live Camera Translate, Gemini Live (Astra Cloud), and Optional External VLM.<br>- **Episodic Visual Memory Card**: Rolling observation count, latest entries, natural-language Recall query, and one-tap Clear.<br>- **Astra Smart Vision & XR Card**: Smart Frame Gating + Sensitivity (`Low` / `Medium` / `High`), Earcons, Streaming Speech, Auto-Pause Unworn/Thermal/Low Battery, and Target Translation Language (`fr`, `en`, `es`, `de`, `it`, `pt`, `ja`, `zh`, `ar`).<br>- **Gemini Live Card**: Live status/transcript/stats banner + Android Keystore encrypted API key config, Model, Voice, Persona, Vision, Search, and Barge-In toggles.<br>- **Hands-Free Controls**: Debounced glasses gestures (`TRIPLE_TAP` / `PALM_HOLD`) + EN/FR voice triggers (`vision`, `describe`, `read text`, `translate`, `recall`, `gemini live`, `voice translate`, `stop vision`, `local ai`, `nano`). |
+| **Tab 2 — Local AI (Hybrid Engine & Server)** | - **Loopback OpenAI-Compatible Server**: Ktor CIO server bound strictly to `http://127.0.0.1:8765/v1` serving `/v1/models`, `/health`, and `/v1/chat/completions` (SSE streaming + JSON + multimodal base64) for `visor-hybrid`, `aicore-gemini-nano`, and `litertlm-local`.<br>- **Automatic Hybrid Routing**: Android AICore (Gemini Nano) when unlocked/foreground → automatic fallback to in-process LiteRT-LM (`.litertlm`, e.g. **Gemma 4 E2B / E4B** or **Gemma 3n E2B / E4B** multimodal for Pixel Tensor G5) when locked, off-screen, or unsupported.<br>- **Model Manager & Telemetry**: SAF `.litertlm` importer, resumable HTTPS preset/custom downloader, GPU/CPU selector, Quick Test streaming prompt, and unified 7-scope VDK connection status. |
 
 ---
 
 ## Architecture
 
-A single `AiVisionService` (`foregroundServiceType="specialUse"`) hosts one VDK connection (`Scope.CAMERA`, `Scope.INPUTS`, `Scope.VOICE`, `Scope.STATE`), the `OpenAiLocalServer`, and the shared in-process `HybridRouter`. Vision analysis invokes `HybridRouter` directly in-process with JPEG bytes (zero base64/JSON/loopback overhead) and falls back to offline ML Kit OCR if no VLM backend is ready.
+A single `AiVisionService` (`foregroundServiceType="specialUse"`) hosts one VDK connection (Core scopes: `CAMERA`, `INPUTS`, `VOICE`, `STATE`; Optional scopes: `MOTION`, `ASSISTANT`, `MICROPHONE`), `OpenAiLocalServer`, Astra Local engines, Gemini Live, and the shared `HybridRouter`.
 
 ```mermaid
 flowchart LR
     Glasses["Meta Smart Glasses"] <-->|"Bluetooth / Wi-Fi Direct"| Visor["Visor App (com.macedonga.visor)"]
 
-    subgraph App["Visor AI Vision (com.visorapps.aivision)"]
-        Service["AiVisionService (Single Foreground Service + VDK Session)"]
+    subgraph App["Visor AI Vision v0.2.0 (com.visorapps.aivision)"]
+        Service["AiVisionService (Single FGS + VDK Session + XR Guardrails)"]
         Server["OpenAiLocalServer (127.0.0.1:8765/v1)"]
-        Analyzer["VisionAnalyzer (In-Process HD & Live)"]
-        Router["HybridRouter (Auto / Local / AICore)"]
-        AiCore["Android AICore (Gemini Nano)"]
-        LiteRT["LiteRT-LM In-Process (.litertlm)"]
-        OCR["ML Kit Text Recognition (Offline OCR)"]
-        Speech["SpeechOut (voice.speak + TTS + Haptics)"]
+        Astra["Astra Local (Scene/Gyro Gate + Memory + Translator + Earcons)"]
+        GeminiLive["GeminiLiveClient (Full-Duplex 16k/24k PCM + 1 FPS Vision)"]
+        Router["HybridRouter (AICore -> LiteRT-LM)"]
+        OCR["ML Kit OCR (Offline)"]
+        Speech["SpeechOut (Streaming voice.speak + TTS)"]
     end
 
-    Visor <-->|"VDK IPC (CAMERA, INPUTS, VOICE, STATE)"| Service
+    Visor <-->|"VDK IPC (Core + Motion/Assistant/Mic)"| Service
     Visor -->|"OpenAI Chat Completions (visor-hybrid)"| Server
-    Service --> Analyzer
+    Service --> Astra
+    Service --> GeminiLive
     Service --> Speech
     Speech -->|"Spoken Replies"| Visor
     Server --> Router
-    Analyzer -->|"Direct In-Process JPEG"| Router
-    Analyzer -->|"Offline OCR & Fallback"| OCR
-    Router -->|"Unlocked / Foreground"| AiCore
-    Router -->|"Locked / Background / Multimodal Fallback"| LiteRT
+    Astra -->|"Direct In-Process JPEG & Text"| Router
+    Astra -->|"Offline OCR & Fallback"| OCR
+    GeminiLive -.->|"Auto Fallback on Drop"| Astra
+    GeminiLive <-->|"Memory Recall Tool"| Astra
 ```
 
 ---
@@ -56,75 +76,61 @@ flowchart LR
 ## Setup Guide
 
 ### 1. Prerequisites
-- An Android phone running **Android 12+ (API 31+)** on **arm64-v8a**.
+- Android **12+ (API 31+)** on **arm64-v8a**.
 - **[Visor](https://github.com/macedonga/visor) (`com.macedonga.visor`) v4.1.0+** installed and paired with your Meta smart glasses.
 
 ### 2. Install & Grant VDK Permissions
-1. Install the **Visor AI Vision** APK alongside **Visor**.
-2. Open **Visor AI Vision** and allow notification permission when prompted (required for the persistent background foreground service).
-3. Tap **Grant Visor Permissions** (or **Local AI → Request Scopes**) to approve `Scope.CAMERA`, `Scope.INPUTS`, `Scope.VOICE`, and `Scope.STATE` in Visor.
+1. Install **Visor AI Vision** alongside **Visor**.
+2. Open the app and allow notifications so the unified foreground service stays reliable in the background.
+3. Tap **Grant Visor Permissions** to approve Core scopes (`CAMERA`, `INPUTS`, `VOICE`, `STATE`) and Optional Astra scopes (`MOTION`, `ASSISTANT`, `MICROPHONE`). Core Vision remains fully usable even if optional scopes are not granted yet.
 
-### 3. Load an On-Device `.litertlm` Model (Recommended)
-1. Switch to the **Local AI** tab.
-2. Under **LiteRT-LM On-Device Models**, download a curated preset (for example, **Gemma 4 E2B IT (Multimodal)** for full offline text + vision, or **Qwen2.5 1.5B Instruct** for fast text) or tap **Import .litertlm file** via Android's file picker.
-3. Wait for the model to load — it will automatically reload on future service starts and power both Vision and Visor's assistant even while your phone screen is locked.
+### 3. Load an On-Device `.litertlm` Model (Recommended for Astra Local)
+1. Open the **Local AI** tab.
+2. Download **Gemma 4 E2B IT (Multimodal)** (or import **Gemma 4 E4B** / **Gemma 3n E2B / E4B** `.litertlm` via SAF) — ideal for full offline vision, translation, and memory recall on Pixel Tensor G5 even while the phone screen is locked.
 
-### 4. Connect Visor's Assistant to the Local Server (Optional)
-To use Visor AI Vision's hybrid local AI as Visor's built-in voice assistant:
+### 4. Configure Gemini Live / Astra Cloud (Optional)
+1. On the **Vision** tab, expand **Gemini Live (Astra Cloud) Settings**.
+2. Paste your Google AI Studio API key and tap **Save API Key** (stored AES-256-GCM encrypted in Android Keystore).
+3. Choose your model (`gemini-3.8-live`, `gemini-4-live`, etc.), voice, persona, and toggles, then tap **Start Gemini Live (Astra)** or say *"Hey Meta, gemini live"*.
+
+### 5. Connect Visor's Assistant to the Local Server (Optional)
 1. Open **Visor → Meta AI → Provider: Other**.
-2. Set **Server** to `http://127.0.0.1:8765/v1` (copyable in one tap from the **Local AI** tab).
-3. Set **Model** to `visor-hybrid` (or `aicore-gemini-nano` / `litertlm-local`). Leave the API key empty.
+2. Set **Server** to `http://127.0.0.1:8765/v1` and **Model** to `visor-hybrid`. Leave the API key empty.
 
 ---
 
 ## Privacy & Security
 
-- **Zero Google ML Kit Telemetry**: Google `datatransport` / CCT uploader services and receivers (`TransportBackendDiscovery`, `JobInfoSchedulerService`, `AlarmManagerSchedulerBroadcastReceiver`) are stripped at manifest merge time via `tools:node="remove"` and verified to have **0 matches** in the merged manifest.
+- **Zero Google ML Kit Telemetry**: `TransportBackendDiscovery`, `JobInfoSchedulerService`, and `AlarmManagerSchedulerBroadcastReceiver` (`com.google.android.datatransport.*`) are removed via `tools:node="remove"` and verified to have **0 matches** in the merged manifest.
 - **Strict Loopback Binding**: `OpenAiLocalServer` binds strictly to `127.0.0.1` — never exposed on Wi-Fi or LAN.
-- **Hardware-Backed Secret Storage**: The optional external VLM API key is encrypted with AES-256-GCM in `AndroidKeyStore` (`SecretStore.kt`) and never logged. Optional Hugging Face download tokens stay strictly in ephemeral memory and are never persisted or forwarded across HTTP redirects.
+- **Hardware-Backed Keystore**: Both the Gemini Live API key and optional External VLM API key are encrypted with AES-256-GCM in `AndroidKeyStore` (`SecretStore.kt`), transmitted strictly via headers (`x-goog-api-key` / `Authorization`), and never placed in URLs, logs, or error strings.
 - **No Cloud Backup & Zero Serial Logging**: `android:allowBackup="false"` with full `data_extraction_rules.xml` exclusions. Glasses serial numbers are never read, stored, or logged.
 
 ---
 
 ## Known Limitations
 
-- **Android AICore Foreground Restriction**: Android OS enforces foreground-app execution for Android AICore / Gemini Nano (`BACKGROUND_USE_BLOCKED` or OS inference restrictions when another app is in the foreground or the screen is off/locked). For reliable hands-free operation from your glasses while the phone is locked or in another app, **load a local `.litertlm` model** (such as *Gemma 4 E2B IT Multimodal*) in the **Local AI** tab so `HybridRouter` falls back automatically to in-process LiteRT-LM.
-- **Device Hardware**: LiteRT-LM native libraries target `arm64-v8a`. Multimodal 2B models require ~3–4 GB of free RAM and ~3 GB of storage; devices whose GPU delegate cannot initialize a model automatically fall back to CPU.
+- **Android AICore Foreground Restriction**: Android OS enforces foreground-app execution for Android AICore / Gemini Nano (`BACKGROUND_USE_BLOCKED` when another app is in the foreground or the screen is off/locked). Load a local `.litertlm` multimodal model in the **Local AI** tab for reliable background & screen-off operation.
+- **Device Hardware**: LiteRT-LM native libraries target `arm64-v8a`. Multimodal 2B–4B models benefit from devices with 8 GB+ RAM; GPU initialization failures fall back cleanly to CPU.
 
 ---
 
 ## Build from Source
 
-### Requirements
-- **JDK 21**
-- **Android SDK** with **Platform 37** (`compileSdk = 37`, `targetSdk = 37`, `minSdk = 31`)
-- Gradle Wrapper (`9.7.1`, included in repo)
-
-### Build Commands
 ```bash
 git clone https://github.com/omlet05/visor-ai-vision.git
 cd visor-ai-vision
 
-# Point Gradle to your Android SDK (or export ANDROID_HOME)
 echo "sdk.dir=/path/to/android-sdk" > local.properties
-
-# Assemble debug APK and run Android Lint
 ./gradlew :app:assembleDebug :app:lintDebug
 ```
 
-The debug APK is written to:
-`app/build/outputs/apk/debug/app-debug.apk`
+Debug APK output: `app/build/outputs/apk/debug/app-debug.apk`.
 
 ---
 
-## Localization
+## Localization & Credits
 
-Visor AI Vision ships with complete **English** (`values/strings.xml`) and **French** (`values-fr/strings.xml`) UI, spoken prompts, voice command routing, and TalkBack accessibility labels (`locales_config.xml`).
-
----
-
-## Credits & Disclaimer
-
-- Built on **[Visor](https://github.com/macedonga/visor)** and the **[Visor Development Kit (`macedonga/visor-kit`)](https://github.com/macedonga/visor-kit)**.
-- Uses [Google LiteRT-LM](https://github.com/google-ai-edge/LiteRT-LM), [ML Kit GenAI Prompt API](https://developers.google.com/ml-kit/genai), [ML Kit Text Recognition](https://developers.google.com/ml-kit/vision/text-recognition), and [Ktor CIO](https://ktor.io/).
-- **Disclaimer**: Independent open-source community project licensed under the [Apache License 2.0](LICENSE). Not affiliated with, endorsed by, or sponsored by Meta Platforms, Inc. or Google LLC.
+- Complete **English** (`values/strings.xml`) and **French** (`values-fr/strings.xml`) UI, spoken prompts, voice commands, and TalkBack labels.
+- Built on **[Visor](https://github.com/macedonga/visor)** and **[`macedonga/visor-kit`](https://github.com/macedonga/visor-kit)**.
+- **Disclaimer**: Independent open-source community project under the [Apache License 2.0](LICENSE). Not affiliated with Meta Platforms, Inc. or Google LLC.

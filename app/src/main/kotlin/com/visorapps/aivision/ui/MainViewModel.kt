@@ -7,6 +7,8 @@ import androidx.lifecycle.viewModelScope
 import com.macedonga.visor.kit.Visor
 import com.macedonga.visor.kit.protocol.Scope
 import com.visorapps.aivision.AiVisionApp
+import com.visorapps.aivision.astra.SceneSensitivity
+import com.visorapps.aivision.astra.TargetLanguage
 import com.visorapps.aivision.domain.AiCoreState
 import com.visorapps.aivision.domain.AppSettings
 import com.visorapps.aivision.domain.ChatMessage
@@ -25,6 +27,7 @@ import com.visorapps.aivision.domain.ServerState
 import com.visorapps.aivision.domain.TransferState
 import com.visorapps.aivision.domain.VisionRuntimeState
 import com.visorapps.aivision.domain.VisorConnectionState
+import com.visorapps.aivision.live.GeminiLivePersona
 import com.visorapps.aivision.service.AiVisionService
 import com.visorapps.aivision.vision.ConnectionTestResult
 import kotlinx.coroutines.CancellationException
@@ -51,6 +54,12 @@ sealed interface ExternalVlmFeedbackState {
     data class TestFailed(val reason: String) : ExternalVlmFeedbackState
 }
 
+sealed interface GeminiKeyFeedbackState {
+    data object Idle : GeminiKeyFeedbackState
+    data object Saved : GeminiKeyFeedbackState
+    data object Cleared : GeminiKeyFeedbackState
+}
+
 data class MainUiState(
     val runtime: VisionRuntimeState = VisionRuntimeState(),
     val settings: AppSettings = AppSettings(),
@@ -64,6 +73,7 @@ data class MainUiState(
     val lastStats: InferenceStats? = null,
     val quickTest: QuickTestState = QuickTestState(),
     val externalVlmFeedback: ExternalVlmFeedbackState = ExternalVlmFeedbackState.Idle,
+    val geminiKeyFeedback: GeminiKeyFeedbackState = GeminiKeyFeedbackState.Idle,
 )
 
 private data class EngineSnapshot(
@@ -82,6 +92,7 @@ private data class CatalogSnapshot(
 private data class UiTransientSnapshot(
     val quickTest: QuickTestState,
     val externalVlmFeedback: ExternalVlmFeedbackState,
+    val geminiKeyFeedback: GeminiKeyFeedbackState,
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -91,6 +102,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val quickTestState = MutableStateFlow(QuickTestState())
     private val externalVlmFeedback = MutableStateFlow<ExternalVlmFeedbackState>(ExternalVlmFeedbackState.Idle)
+    private val geminiKeyFeedback = MutableStateFlow<GeminiKeyFeedbackState>(GeminiKeyFeedbackState.Idle)
     private var quickTestJob: Job? = null
 
     private val engineFlow = combine(
@@ -113,8 +125,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val transientFlow = combine(
         quickTestState,
         externalVlmFeedback,
-    ) { quickTest, feedback ->
-        UiTransientSnapshot(quickTest, feedback)
+        geminiKeyFeedback,
+    ) { quickTest, extFeedback, geminiFeedback ->
+        UiTransientSnapshot(quickTest, extFeedback, geminiFeedback)
     }
 
     val uiState: StateFlow<MainUiState> = combine(
@@ -137,6 +150,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             lastStats = engine.lastStats,
             quickTest = transient.quickTest,
             externalVlmFeedback = transient.externalVlmFeedback,
+            geminiKeyFeedback = transient.geminiKeyFeedback,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -197,7 +211,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return valid
     }
 
-    // --- Vision Actions ---
+    // --- Vision, Astra Local & Gemini Live Actions ---
 
     fun describeScene() {
         AiVisionService.start(appContext, AiVisionService.ACTION_DESCRIBE_SCENE)
@@ -207,13 +221,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         AiVisionService.start(appContext, AiVisionService.ACTION_READ_TEXT)
     }
 
+    fun translatePhoto() {
+        AiVisionService.start(appContext, AiVisionService.ACTION_TRANSLATE_PHOTO)
+    }
+
     fun toggleLiveVision() {
-        val action = if (container.stateHolder.current.isLiveRunning) {
+        val runtime = container.stateHolder.current
+        val action = if (runtime.isLiveRunning || runtime.isGeminiLiveActive) {
             AiVisionService.ACTION_STOP_LIVE
         } else {
             AiVisionService.ACTION_START_LIVE
         }
         AiVisionService.start(appContext, action)
+    }
+
+    fun toggleGeminiLive() {
+        AiVisionService.start(appContext, AiVisionService.ACTION_TOGGLE_GEMINI_LIVE)
+    }
+
+    fun stopGeminiLive() {
+        AiVisionService.start(appContext, AiVisionService.ACTION_STOP_GEMINI_LIVE)
+    }
+
+    fun toggleVoiceTranslate() {
+        AiVisionService.start(appContext, AiVisionService.ACTION_TOGGLE_VOICE_TRANSLATE)
+    }
+
+    fun recallVisualMemory(query: String) {
+        AiVisionService.start(appContext, AiVisionService.ACTION_RECALL_MEMORY) { intent ->
+            intent.putExtra(AiVisionService.EXTRA_QUERY, query.trim())
+        }
+    }
+
+    fun clearVisualMemory() {
+        AiVisionService.start(appContext, AiVisionService.ACTION_CLEAR_MEMORY)
     }
 
     fun takeLiveHdPhoto(mode: PhotoAnalysisMode = container.settingsStore.current.defaultPhotoMode) {
@@ -229,7 +270,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // --- Vision & Accessibility Settings ---
+    // --- Vision & Astra Local Settings ---
 
     fun setLiveMode(mode: LiveAnalysisMode) = container.settingsStore.setLiveMode(mode)
     fun setLiveIntervalSeconds(seconds: Float) = container.settingsStore.setLiveIntervalSeconds(seconds)
@@ -241,6 +282,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setPhotoGesture(trigger: GestureTrigger) = container.settingsStore.setPhotoGesture(trigger)
     fun setLiveGesture(trigger: GestureTrigger) = container.settingsStore.setLiveGesture(trigger)
     fun setDefaultPhotoMode(mode: PhotoAnalysisMode) = container.settingsStore.setDefaultPhotoMode(mode)
+
+    fun setSmartFrameGating(enabled: Boolean) = container.settingsStore.setSmartFrameGating(enabled)
+    fun setSceneSensitivity(sensitivity: SceneSensitivity) = container.settingsStore.setSceneSensitivity(sensitivity)
+    fun setEarconsEnabled(enabled: Boolean) = container.settingsStore.setEarconsEnabled(enabled)
+    fun setStreamingSentenceSpeech(enabled: Boolean) = container.settingsStore.setStreamingSentenceSpeech(enabled)
+    fun setAutoPauseUnwornOrThermal(enabled: Boolean) = container.settingsStore.setAutoPauseUnwornOrThermal(enabled)
+    fun setTargetLanguage(language: TargetLanguage) = container.settingsStore.setTargetLanguage(language)
+
+    // --- Gemini Live Settings ---
+
+    fun setGeminiLiveModel(model: String) = container.settingsStore.setGeminiLiveModel(model)
+    fun setGeminiLiveVoice(voiceWireName: String) = container.settingsStore.setGeminiLiveVoice(voiceWireName)
+    fun setGeminiLivePersona(persona: GeminiLivePersona) = container.settingsStore.setGeminiLivePersona(persona)
+    fun setGeminiLiveEnableVision(enabled: Boolean) = container.settingsStore.setGeminiLiveEnableVision(enabled)
+    fun setGeminiLiveGoogleSearch(enabled: Boolean) = container.settingsStore.setGeminiLiveGoogleSearch(enabled)
+    fun setGeminiLiveBargeIn(enabled: Boolean) = container.settingsStore.setGeminiLiveBargeIn(enabled)
+
+    fun saveGeminiLiveApiKey(rawKey: String) {
+        val clean = rawKey.trim()
+        if (clean.isEmpty()) return
+        container.settingsStore.setGeminiLiveApiKey(clean)
+        geminiKeyFeedback.value = GeminiKeyFeedbackState.Saved
+    }
+
+    fun clearGeminiLiveApiKey() {
+        container.settingsStore.clearGeminiLiveApiKey()
+        geminiKeyFeedback.value = GeminiKeyFeedbackState.Cleared
+    }
 
     // --- Optional External VLM Override ---
 

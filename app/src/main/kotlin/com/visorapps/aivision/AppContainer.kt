@@ -1,6 +1,9 @@
 package com.visorapps.aivision
 
 import android.content.Context
+import com.visorapps.aivision.astra.EarconPlayer
+import com.visorapps.aivision.astra.LiveTranslator
+import com.visorapps.aivision.astra.VisualMemoryStore
 import com.visorapps.aivision.domain.AppSettingsStore
 import com.visorapps.aivision.domain.AppStateHolder
 import com.visorapps.aivision.domain.SecretStore
@@ -15,7 +18,8 @@ import com.visorapps.aivision.vision.VisionAnalyzer
 
 /**
  * Application-scoped dependency container ensuring AI engines, HybridRouter, ModelManager,
- * OpenAI loopback server, OCR engine, and VisionAnalyzer share a single clean lifecycle with zero leaks.
+ * OpenAI loopback server, Astra Local engines, OCR engine, and VisionAnalyzer share a single
+ * clean lifecycle with zero leaks.
  */
 class AppContainer(context: Context) : AutoCloseable {
     private val appContext = context.applicationContext
@@ -36,6 +40,12 @@ class AppContainer(context: Context) : AutoCloseable {
         hybridRouter = hybridRouter,
     )
 
+    val visualMemoryStore: VisualMemoryStore = VisualMemoryStore()
+    val liveTranslator: LiveTranslator = LiveTranslator()
+    val earconPlayer: EarconPlayer = EarconPlayer(
+        initiallyEnabled = settingsStore.current.earconsEnabled,
+    )
+
     val ocrEngine: OnDeviceOcrEngine = OnDeviceOcrEngine()
     val externalVlmClient: ExternalVlmClient = ExternalVlmClient()
     val visionAnalyzer: VisionAnalyzer = VisionAnalyzer(
@@ -44,11 +54,14 @@ class AppContainer(context: Context) : AutoCloseable {
         hybridRouter = hybridRouter,
         ocrEngine = ocrEngine,
         externalVlmClient = externalVlmClient,
+        visualMemoryStore = visualMemoryStore,
+        liveTranslator = liveTranslator,
     )
 
     override fun close() {
         openAiLocalServer.close()
         modelManager.close()
+        earconPlayer.close()
         ocrEngine.close()
         liteRtLmEngine.close()
         aiCoreEngine.close()

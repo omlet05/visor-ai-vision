@@ -25,6 +25,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
@@ -33,8 +34,10 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
@@ -51,6 +54,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -77,6 +81,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.macedonga.visor.kit.protocol.Link
 import com.visorapps.aivision.R
+import com.visorapps.aivision.astra.SceneSensitivity
+import com.visorapps.aivision.astra.TargetLanguage
 import com.visorapps.aivision.domain.AiCoreState
 import com.visorapps.aivision.domain.AnalysisSource
 import com.visorapps.aivision.domain.AppSettings
@@ -86,6 +92,12 @@ import com.visorapps.aivision.domain.LiveAnalysisMode
 import com.visorapps.aivision.domain.PhotoAnalysisMode
 import com.visorapps.aivision.domain.VisionRuntimeState
 import com.visorapps.aivision.domain.VisorConnectionState
+import com.visorapps.aivision.live.GeminiLivePersona
+import com.visorapps.aivision.live.GeminiLiveState
+import com.visorapps.aivision.ui.components.AstraSettingsCard
+import com.visorapps.aivision.ui.components.GeminiLiveActiveBanner
+import com.visorapps.aivision.ui.components.GeminiLiveConfigCard
+import com.visorapps.aivision.ui.components.VisualMemoryCard
 import com.visorapps.aivision.ui.components.scopeDisplayName
 import com.visorapps.aivision.ui.theme.AccessibleCard
 import com.visorapps.aivision.ui.theme.AccessibleRadioOption
@@ -109,11 +121,31 @@ fun VisionTab(
     onRequestScopes: () -> Unit,
     onDescribeScene: () -> Unit,
     onReadText: () -> Unit,
+    onTranslatePhoto: () -> Unit,
     onToggleLive: () -> Unit,
+    onToggleGeminiLive: () -> Unit,
+    onStopGeminiLive: () -> Unit,
+    onToggleVoiceTranslate: () -> Unit,
     onTakeLiveHdPhoto: () -> Unit,
     onSpeakAnnouncement: (String) -> Unit,
+    onRecallMemory: (String) -> Unit,
+    onClearMemory: () -> Unit,
     onSelectLiveMode: (LiveAnalysisMode) -> Unit,
     onIntervalChange: (Float) -> Unit,
+    onSmartFrameGatingToggle: (Boolean) -> Unit,
+    onSceneSensitivityChange: (SceneSensitivity) -> Unit,
+    onEarconsToggle: (Boolean) -> Unit,
+    onStreamingSpeechToggle: (Boolean) -> Unit,
+    onAutoPauseToggle: (Boolean) -> Unit,
+    onTargetLanguageChange: (TargetLanguage) -> Unit,
+    onSaveGeminiApiKey: (String) -> Unit,
+    onClearGeminiApiKey: () -> Unit,
+    onSelectGeminiModel: (String) -> Unit,
+    onSelectGeminiVoice: (String) -> Unit,
+    onSelectGeminiPersona: (GeminiLivePersona) -> Unit,
+    onGeminiVisionToggle: (Boolean) -> Unit,
+    onGeminiSearchToggle: (Boolean) -> Unit,
+    onGeminiBargeInToggle: (Boolean) -> Unit,
     onGesturesToggle: (Boolean) -> Unit,
     onPhotoGestureChange: (GestureTrigger) -> Unit,
     onLiveGestureChange: (GestureTrigger) -> Unit,
@@ -132,16 +164,58 @@ fun VisionTab(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        // 1. Giant Primary Accessibility Actions RIGHT AT THE TOP for instant blind/low-vision access!
+        // 1. Giant Primary Accessibility Actions RIGHT AT THE TOP!
         item(key = "primary_actions") {
             PrimaryActionsSection(
                 runtime = uiState.runtime,
-                useExternalVlm = uiState.settings.useExternalVlmOverride,
+                settings = uiState.settings,
                 onDescribeScene = onDescribeScene,
                 onReadText = onReadText,
+                onTranslatePhoto = onTranslatePhoto,
                 onToggleLive = onToggleLive,
+                onToggleGeminiLive = onToggleGeminiLive,
+                onToggleVoiceTranslate = onToggleVoiceTranslate,
                 onTakeLiveHdPhoto = onTakeLiveHdPhoto,
             )
+        }
+
+        // 1b. XR Wear-State / Thermal / Battery Auto-Pause Alert Banner
+        if (uiState.runtime.livePausedReason != null) {
+            item(key = "xr_guardrail_paused") {
+                AccessibleCard(borderColor = AiVisionColors.AccentWarn) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Warning,
+                            contentDescription = null,
+                            tint = AiVisionColors.AccentWarn,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string.banner_xr_guardrail_paused,
+                                uiState.runtime.livePausedReason,
+                            ),
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = AiVisionColors.AccentWarn,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                    }
+                }
+            }
+        }
+
+        // 1c. Active Gemini Live Status / Transcript / Stats Banner
+        if (uiState.runtime.geminiLiveState !is GeminiLiveState.Idle) {
+            item(key = "gemini_live_banner") {
+                GeminiLiveActiveBanner(
+                    runtime = uiState.runtime,
+                    onStop = onStopGeminiLive,
+                )
+            }
         }
 
         // 2. Live Status & Last Announcement Card (LiveRegionMode.Polite + active backend!)
@@ -152,7 +226,7 @@ fun VisionTab(
             )
         }
 
-        // 3. Compact Connection, AI Readiness & Permissions Card
+        // 3. Compact Connection, AI Readiness & Core/Optional Scopes Card
         item(key = "connection_status") {
             ConnectionStatusCard(
                 uiState = uiState,
@@ -162,7 +236,17 @@ fun VisionTab(
             )
         }
 
-        // 4. Real-Time Vision Settings (Offline OCR / Built-in Hybrid VLM / External VLM + Cadence)
+        // 4. Visual Memory Card (Astra Local Episodic Memory)
+        item(key = "visual_memory") {
+            VisualMemoryCard(
+                memoryCount = uiState.runtime.memoryCount,
+                recentMemories = uiState.runtime.recentMemories,
+                onRecall = onRecallMemory,
+                onClear = onClearMemory,
+            )
+        }
+
+        // 5. Real-Time Vision Settings (5 modes + cadence slider)
         item(key = "live_settings") {
             LiveSettingsSection(
                 settings = uiState.settings,
@@ -171,7 +255,37 @@ fun VisionTab(
             )
         }
 
-        // 5. Glasses Controls, Gestures & Audio
+        // 6. Astra Smart Vision & Android XR Settings Card
+        item(key = "astra_settings") {
+            AstraSettingsCard(
+                settings = uiState.settings,
+                smartSkippedFrames = uiState.runtime.smartSkippedFrames,
+                onSmartFrameGatingToggle = onSmartFrameGatingToggle,
+                onSceneSensitivityChange = onSceneSensitivityChange,
+                onEarconsToggle = onEarconsToggle,
+                onStreamingSpeechToggle = onStreamingSpeechToggle,
+                onAutoPauseToggle = onAutoPauseToggle,
+                onTargetLanguageChange = onTargetLanguageChange,
+            )
+        }
+
+        // 7. Gemini Live (Astra Cloud) Config Card
+        item(key = "gemini_live_config") {
+            GeminiLiveConfigCard(
+                settings = uiState.settings,
+                keyFeedback = uiState.geminiKeyFeedback,
+                onSaveApiKey = onSaveGeminiApiKey,
+                onClearApiKey = onClearGeminiApiKey,
+                onSelectModel = onSelectGeminiModel,
+                onSelectVoice = onSelectGeminiVoice,
+                onSelectPersona = onSelectGeminiPersona,
+                onVisionToggle = onGeminiVisionToggle,
+                onGoogleSearchToggle = onGeminiSearchToggle,
+                onBargeInToggle = onGeminiBargeInToggle,
+            )
+        }
+
+        // 8. Glasses Controls, Gestures & Audio
         item(key = "hands_free") {
             HandsFreeSettingsSection(
                 settings = uiState.settings,
@@ -186,12 +300,12 @@ fun VisionTab(
             )
         }
 
-        // 6. Voice Commands Reference
+        // 9. Voice Commands Reference
         item(key = "voice_commands") {
             VoiceCommandsCard()
         }
 
-        // 7. Collapsible Optional External VLM Server Config (OFF by default)
+        // 10. Collapsible Optional External VLM Server Config (OFF by default)
         item(key = "external_vlm") {
             CollapsibleExternalVlmSection(
                 settings = uiState.settings,
@@ -212,10 +326,13 @@ fun VisionTab(
 @Composable
 private fun PrimaryActionsSection(
     runtime: VisionRuntimeState,
-    useExternalVlm: Boolean,
+    settings: AppSettings,
     onDescribeScene: () -> Unit,
     onReadText: () -> Unit,
+    onTranslatePhoto: () -> Unit,
     onToggleLive: () -> Unit,
+    onToggleGeminiLive: () -> Unit,
+    onToggleVoiceTranslate: () -> Unit,
     onTakeLiveHdPhoto: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -241,7 +358,7 @@ private fun PrimaryActionsSection(
         GiantActionButton(
             title = stringResource(R.string.btn_describe_scene),
             subtitle = stringResource(
-                if (useExternalVlm) {
+                if (settings.useExternalVlmOverride) {
                     R.string.btn_describe_scene_sub_external
                 } else {
                     R.string.btn_describe_scene_sub_hybrid
@@ -264,6 +381,17 @@ private fun PrimaryActionsSection(
             enabled = !runtime.isBusyCapture,
             stateDescriptionText = busyState,
             onClick = onReadText,
+        )
+
+        GiantActionButton(
+            title = stringResource(R.string.btn_translate_sign),
+            subtitle = stringResource(R.string.btn_translate_sign_sub, settings.targetLanguage.nativeName),
+            icon = Icons.Filled.Translate,
+            containerColor = AiVisionColors.AccentWarn,
+            contentColor = AiVisionColors.OnAccent,
+            enabled = !runtime.isBusyCapture,
+            stateDescriptionText = busyState,
+            onClick = onTranslatePhoto,
         )
 
         val liveRunning = runtime.isLiveRunning
@@ -289,7 +417,76 @@ private fun PrimaryActionsSection(
             onClick = onToggleLive,
         )
 
-        if (liveRunning) {
+        val geminiActive = runtime.isGeminiLiveActive
+        GiantActionButton(
+            title = if (geminiActive) {
+                stringResource(R.string.btn_stop_gemini_live)
+            } else {
+                stringResource(R.string.btn_start_gemini_live)
+            },
+            subtitle = if (geminiActive) {
+                stringResource(R.string.btn_gemini_live_running_sub, settings.geminiLiveModel)
+            } else if (settings.hasGeminiLiveApiKey) {
+                stringResource(R.string.btn_gemini_live_ready_sub, settings.geminiLiveModel, settings.geminiLiveVoice)
+            } else {
+                stringResource(R.string.btn_gemini_live_needs_key_sub)
+            },
+            icon = if (geminiActive) Icons.Filled.Stop else Icons.Filled.AutoAwesome,
+            containerColor = if (geminiActive) AiVisionColors.AccentDanger else AiVisionColors.AccentCyan,
+            contentColor = AiVisionColors.OnAccent,
+            stateDescriptionText = if (geminiActive) {
+                stringResource(R.string.state_live_active)
+            } else {
+                stringResource(R.string.state_live_inactive)
+            },
+            onClick = onToggleGeminiLive,
+        )
+
+        val voiceTranslateActive = runtime.voiceTranslateActive
+        val voiceStateText = stringResource(
+            if (voiceTranslateActive) R.string.state_live_active else R.string.state_live_inactive,
+        )
+        OutlinedButton(
+            onClick = onToggleVoiceTranslate,
+            border = BorderStroke(
+                2.dp,
+                if (voiceTranslateActive) AiVisionColors.AccentDanger else AiVisionColors.AccentCyan,
+            ),
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 64.dp)
+                .semantics {
+                    stateDescription = voiceStateText
+                },
+        ) {
+            Icon(
+                imageVector = if (voiceTranslateActive) Icons.Filled.Stop else Icons.Filled.RecordVoiceOver,
+                contentDescription = null,
+                tint = if (voiceTranslateActive) AiVisionColors.AccentDanger else AiVisionColors.AccentCyan,
+                modifier = Modifier.size(24.dp),
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (voiceTranslateActive) {
+                        stringResource(R.string.btn_stop_voice_translate)
+                    } else {
+                        stringResource(R.string.btn_start_voice_translate)
+                    },
+                    color = AiVisionColors.TextPrimary,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = stringResource(R.string.btn_voice_translate_sub, settings.targetLanguage.nativeName),
+                    color = AiVisionColors.TextSecondary,
+                    fontSize = 13.sp,
+                )
+            }
+        }
+
+        if (liveRunning || geminiActive) {
             OutlinedButton(
                 onClick = onTakeLiveHdPhoto,
                 enabled = !runtime.isBusyCapture,
@@ -366,7 +563,6 @@ private fun LatestAnnouncementSection(
                 }
             }
 
-            // TalkBack LiveRegionMode.Polite automatically announces new Vision/AI results.
             Text(
                 text = runtime.lastAnnouncement.ifBlank {
                     stringResource(R.string.latest_result_empty)
@@ -453,11 +649,15 @@ private fun LatestAnnouncementSection(
 
             if (runtime.history.size > 1) {
                 HorizontalDivider(color = AiVisionColors.Border)
+                val historyStateDesc = stringResource(
+                    if (showHistory) R.string.state_expanded else R.string.state_collapsed,
+                )
                 TextButton(
                     onClick = { showHistory = !showHistory },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 48.dp),
+                        .heightIn(min = 48.dp)
+                        .semantics { stateDescription = historyStateDesc },
                 ) {
                     Text(
                         text = if (showHistory) {
@@ -499,7 +699,7 @@ private fun LatestAnnouncementSection(
                             }
                             IconButton(
                                 onClick = { onSpeak(entry.text) },
-                                modifier = Modifier.size(48.dp),
+                                modifier = Modifier.minimumInteractiveComponentSize(),
                             ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.VolumeUp,
@@ -557,8 +757,9 @@ private fun ConnectionStatusCard(
             )
         }
 
-        // Active AI engine readiness pill
         val (aiBadgeLabel, aiBadgeAccent) = when {
+            runtime.isGeminiLiveActive ->
+                stringResource(R.string.ai_badge_gemini_live, uiState.settings.geminiLiveModel) to AiVisionColors.AccentGold
             uiState.settings.useExternalVlmOverride ->
                 stringResource(R.string.ai_badge_external_vlm, uiState.settings.externalVlmModel) to AiVisionColors.AccentCyan
             uiState.aiCoreState is AiCoreState.Ready && !uiState.isScreenLocked ->
@@ -600,51 +801,80 @@ private fun ConnectionStatusCard(
         }
 
         if (runtime.visorInstalled) {
-            val missing = runtime.missingScopes
-            if (missing.isNotEmpty()) {
-                val missingNames = missing.map { scopeDisplayName(it) }.joinToString(", ")
-                Text(
-                    text = stringResource(R.string.scopes_missing_detail, missingNames),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = AiVisionColors.AccentGold,
-                )
-                Button(
-                    onClick = onRequestScopes,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = AiVisionColors.AccentGold,
-                        contentColor = AiVisionColors.OnAccent,
-                    ),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 56.dp),
-                ) {
+            val missingCore = runtime.missingCoreScopes
+            val missingOptional = runtime.missingOptionalScopes
+            when {
+                missingCore.isNotEmpty() -> {
+                    val missingNames = (missingCore + missingOptional).map { scopeDisplayName(it) }.joinToString(", ")
                     Text(
-                        text = pluralStringResource(R.plurals.btn_grant_scopes, missing.size, missing.size),
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = stringResource(R.string.scopes_all_granted),
+                        text = stringResource(R.string.scopes_missing_detail, missingNames),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = AiVisionColors.AccentGreen,
-                        modifier = Modifier.weight(1f),
+                        color = AiVisionColors.AccentGold,
                     )
-                    TextButton(
+                    Button(
                         onClick = onRequestScopes,
-                        modifier = Modifier.heightIn(min = 48.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = AiVisionColors.AccentGold,
+                            contentColor = AiVisionColors.OnAccent,
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp),
+                    ) {
+                        val totalMissing = missingCore.size + missingOptional.size
+                        Text(
+                            text = pluralStringResource(R.plurals.btn_grant_scopes, totalMissing, totalMissing),
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+
+                missingOptional.isNotEmpty() -> {
+                    val optionalNames = missingOptional.map { scopeDisplayName(it) }.joinToString(", ")
+                    Text(
+                        text = stringResource(R.string.scopes_optional_missing_detail, optionalNames),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = AiVisionColors.AccentCyan,
+                    )
+                    OutlinedButton(
+                        onClick = onRequestScopes,
+                        border = BorderStroke(1.5.dp, AiVisionColors.AccentCyan),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp),
                     ) {
                         Text(
-                            text = stringResource(R.string.btn_manage_scopes),
+                            text = stringResource(R.string.btn_grant_optional_scopes),
                             color = AiVisionColors.AccentCyan,
+                            fontWeight = FontWeight.Bold,
                         )
+                    }
+                }
+
+                else -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.scopes_all_granted),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = AiVisionColors.AccentGreen,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            onClick = onRequestScopes,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.btn_manage_scopes),
+                                color = AiVisionColors.AccentCyan,
+                            )
+                        }
                     }
                 }
             }
@@ -706,6 +936,20 @@ private fun LiveSettingsSection(
             )
 
             AccessibleRadioOption(
+                title = stringResource(R.string.live_mode_translate_camera),
+                description = stringResource(R.string.live_mode_translate_camera_desc, settings.targetLanguage.nativeName),
+                selected = settings.liveMode == LiveAnalysisMode.LIVE_TRANSLATE_CAMERA,
+                onClick = { onSelectMode(LiveAnalysisMode.LIVE_TRANSLATE_CAMERA) },
+            )
+
+            AccessibleRadioOption(
+                title = stringResource(R.string.live_mode_gemini_live),
+                description = stringResource(R.string.live_mode_gemini_live_desc),
+                selected = settings.liveMode == LiveAnalysisMode.GEMINI_LIVE,
+                onClick = { onSelectMode(LiveAnalysisMode.GEMINI_LIVE) },
+            )
+
+            AccessibleRadioOption(
                 title = stringResource(R.string.live_mode_external_vlm),
                 description = stringResource(R.string.live_mode_external_vlm_desc),
                 selected = settings.liveMode == LiveAnalysisMode.EXTERNAL_VLM,
@@ -734,7 +978,7 @@ private fun LiveSettingsSection(
                 IconButton(
                     onClick = { onIntervalChange(settings.liveIntervalSeconds - 0.5f) },
                     enabled = settings.liveIntervalSeconds > AppSettings.MIN_LIVE_INTERVAL_SECONDS,
-                    modifier = Modifier.size(48.dp),
+                    modifier = Modifier.minimumInteractiveComponentSize(),
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Remove,
@@ -766,7 +1010,7 @@ private fun LiveSettingsSection(
                 IconButton(
                     onClick = { onIntervalChange(settings.liveIntervalSeconds + 0.5f) },
                     enabled = settings.liveIntervalSeconds < AppSettings.MAX_LIVE_INTERVAL_SECONDS,
-                    modifier = Modifier.size(48.dp),
+                    modifier = Modifier.minimumInteractiveComponentSize(),
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Add,
@@ -819,6 +1063,7 @@ private fun HandsFreeSettingsSection(
                         when (mode) {
                             PhotoAnalysisMode.DESCRIBE_SCENE -> stringResource(R.string.btn_describe_scene)
                             PhotoAnalysisMode.READ_TEXT -> stringResource(R.string.btn_read_text)
+                            PhotoAnalysisMode.TRANSLATE_TEXT -> stringResource(R.string.btn_translate_sign)
                         }
                     },
                     onSelect = onDefaultPhotoModeChange,
@@ -884,6 +1129,26 @@ private fun VoiceCommandsCard() {
             )
             Text(
                 text = stringResource(R.string.voice_cmd_read),
+                style = MaterialTheme.typography.bodyMedium,
+                color = AiVisionColors.TextSecondary,
+            )
+            Text(
+                text = stringResource(R.string.voice_cmd_translate),
+                style = MaterialTheme.typography.bodyMedium,
+                color = AiVisionColors.TextSecondary,
+            )
+            Text(
+                text = stringResource(R.string.voice_cmd_recall),
+                style = MaterialTheme.typography.bodyMedium,
+                color = AiVisionColors.TextSecondary,
+            )
+            Text(
+                text = stringResource(R.string.voice_cmd_gemini_live),
+                style = MaterialTheme.typography.bodyMedium,
+                color = AiVisionColors.AccentGold,
+            )
+            Text(
+                text = stringResource(R.string.voice_cmd_voice_translate),
                 style = MaterialTheme.typography.bodyMedium,
                 color = AiVisionColors.TextSecondary,
             )
@@ -994,6 +1259,9 @@ private fun CollapsibleExternalVlmSection(
                 modifier = Modifier.fillMaxWidth(),
             )
 
+            val externalKeyVisibilityState = stringResource(
+                if (showApiKey) R.string.state_key_visible else R.string.state_key_masked,
+            )
             OutlinedTextField(
                 value = apiKeyDraft,
                 onValueChange = { apiKeyDraft = it },
@@ -1005,6 +1273,10 @@ private fun CollapsibleExternalVlmSection(
                     )
                 },
                 singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Password,
+                    autoCorrectEnabled = false,
+                ),
                 visualTransformation = if (showApiKey) {
                     VisualTransformation.None
                 } else {
@@ -1013,7 +1285,9 @@ private fun CollapsibleExternalVlmSection(
                 trailingIcon = {
                     IconButton(
                         onClick = { showApiKey = !showApiKey },
-                        modifier = Modifier.size(48.dp),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .semantics { stateDescription = externalKeyVisibilityState },
                     ) {
                         Icon(
                             imageVector = if (showApiKey) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
@@ -1131,9 +1405,14 @@ private fun CollapsibleExternalVlmSection(
 private fun sourceLabel(source: AnalysisSource): String = when (source) {
     AnalysisSource.OCR_PHOTO -> stringResource(R.string.source_ocr_photo)
     AnalysisSource.VLM_PHOTO -> stringResource(R.string.source_vlm_photo)
+    AnalysisSource.TRANSLATE_PHOTO -> stringResource(R.string.source_translate_photo)
     AnalysisSource.OCR_LIVE -> stringResource(R.string.source_ocr_live)
     AnalysisSource.VLM_LIVE -> stringResource(R.string.source_vlm_live)
+    AnalysisSource.TRANSLATE_LIVE -> stringResource(R.string.source_translate_live)
+    AnalysisSource.TRANSLATE_VOICE -> stringResource(R.string.source_translate_voice)
     AnalysisSource.LIVE_PHOTO -> stringResource(R.string.source_live_photo)
+    AnalysisSource.MEMORY_RECALL -> stringResource(R.string.source_memory_recall)
+    AnalysisSource.GEMINI_LIVE -> stringResource(R.string.source_gemini_live)
     AnalysisSource.VOICE_AI -> stringResource(R.string.source_voice_ai)
     AnalysisSource.SYSTEM -> stringResource(R.string.source_system)
 }

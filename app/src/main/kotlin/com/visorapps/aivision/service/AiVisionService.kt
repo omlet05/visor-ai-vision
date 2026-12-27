@@ -10,6 +10,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.ImageFormat
 import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
@@ -18,21 +20,31 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.macedonga.visor.kit.KitException
+import com.macedonga.visor.kit.LiveAudioDecoder
 import com.macedonga.visor.kit.LiveVideoDecoder
 import com.macedonga.visor.kit.Visor
 import com.macedonga.visor.kit.VisorState
 import com.macedonga.visor.kit.VoiceLaunch
 import com.macedonga.visor.kit.protocol.ErrorCode
 import com.macedonga.visor.kit.protocol.GlassesInput
+import com.macedonga.visor.kit.protocol.GlassesStatus
 import com.macedonga.visor.kit.protocol.LiveConfig
 import com.macedonga.visor.kit.protocol.LiveQuality
 import com.macedonga.visor.kit.protocol.Scope
+import com.macedonga.visor.kit.protocol.ThermalLevel
+import com.macedonga.visor.kit.protocol.ToolCall
 import com.macedonga.visor.kit.protocol.VoiceRequest
 import com.visorapps.aivision.AiVisionApp
 import com.visorapps.aivision.AppContainer
 import com.visorapps.aivision.R
+import com.visorapps.aivision.astra.Earcon
+import com.visorapps.aivision.astra.TargetLanguage
+import com.visorapps.aivision.astra.VisualMemoryStore
+import com.visorapps.aivision.astra.YuvSceneChangeDetector
 import com.visorapps.aivision.domain.ActiveOperation
+import com.visorapps.aivision.domain.AiCoreState
 import com.visorapps.aivision.domain.AnalysisSource
+import com.visorapps.aivision.domain.AppSettings
 import com.visorapps.aivision.domain.ChatMessage
 import com.visorapps.aivision.domain.ChatRequest
 import com.visorapps.aivision.domain.ChatRole
@@ -43,6 +55,10 @@ import com.visorapps.aivision.domain.LiveAnalysisMode
 import com.visorapps.aivision.domain.PhotoAnalysisMode
 import com.visorapps.aivision.domain.ServerState
 import com.visorapps.aivision.domain.VisorConnectionState
+import com.visorapps.aivision.live.GeminiLiveClient
+import com.visorapps.aivision.live.GeminiLiveConfig
+import com.visorapps.aivision.live.GeminiLiveState
+import com.visorapps.aivision.live.GeminiLiveStats
 import com.visorapps.aivision.speech.SpeechDeduplicator
 import com.visorapps.aivision.speech.SpeechOut
 import com.visorapps.aivision.ui.MainActivity
@@ -52,11 +68,14 @@ import com.visorapps.aivision.vision.VisionPrompts
 import com.visorapps.aivision.vision.YuvFrameConverter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.catch
@@ -67,17 +86,25 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Single unified Android 17-safe ForegroundService (`specialUse`: `visor_ai_vision_service`) owning:
  * 1. The loopback OpenAI-compatible HTTP server (`127.0.0.1:8765/v1`), screen lock observer,
  *    AICore checks, and saved `.litertlm` model auto-load.
- * 2. One unified [Visor] VDK connection managing `Scope.CAMERA`, `Scope.INPUTS`, `Scope.VOICE`,
- *    and `Scope.STATE` (glasses gestures, HD photo, live video guidance, and unified voice commands).
+ * 2. One unified [Visor] VDK connection managing core scopes (`CAMERA`, `INPUTS`, `VOICE`, `STATE`)
+ *    plus graceful optional scopes (`MOTION`, `ASSISTANT`, `MICROPHONE`).
+ * 3. Astra Local (Smart Frame Gating + Gyro, Episodic Visual Memory, Streaming Speech, Earcons,
+ *    Camera & Voice Live Translate, Android XR wear/thermal/battery guardrails) AND
+ *    Gemini Live / Astra Cloud full-duplex bidirectional audio+video with automatic Astra Local fallback.
  */
 class AiVisionService : Service() {
 
@@ -87,18 +114,31 @@ class AiVisionService : Service() {
     private lateinit var speechOut: SpeechOut
 
     private val deduplicator = SpeechDeduplicator()
+    private val sceneChangeDetector = YuvSceneChangeDetector()
     private val visorFlow = MutableStateFlow<Visor?>(null)
+    private val liveLifecycleMutex = Mutex()
 
     private var connectionJob: Job? = null
     private var streamSupervisorJob: Job? = null
+    @Volatile
     private var liveJob: Job? = null
+    @Volatile
+    private var geminiLiveJob: Job? = null
+    @Volatile
+    private var voiceTranslateJob: Job? = null
+    @Volatile
+    private var fallbackJob: Job? = null
     private var receiverRegistered = false
+
+    private val activeGeminiClient = AtomicReference<GeminiLiveClient?>(null)
 
     private val captureInFlight = AtomicBoolean(false)
     private val liveAnalysisInFlight = AtomicBoolean(false)
     private val liveStoppedByUser = AtomicBoolean(false)
     private val liveVlmFallbackNotified = AtomicBoolean(false)
-    private val lastLiveAnalysisStartMs = AtomicLong(0L)
+    private val geminiStoppedByUser = AtomicBoolean(false)
+    private val geminiFrameEncodingInFlight = AtomicBoolean(false)
+    private val lastGeminiVideoEncodeMs = AtomicLong(0L)
     private val lastPhotoGestureMs = AtomicLong(0L)
     private val lastLiveGestureMs = AtomicLong(0L)
 
@@ -119,7 +159,30 @@ class AiVisionService : Service() {
 
         container.stateHolder.update { it.copy(isServiceRunning = true) }
 
-        // Keep the single persistent notification synchronized with server, model, and live vision state.
+        // Preload earcons off the main thread and keep enable state synced with settings.
+        serviceScope.launch(Dispatchers.IO) {
+            container.earconPlayer.isEnabled = container.settingsStore.current.earconsEnabled
+            container.earconPlayer.preloadAll()
+        }
+        serviceScope.launch {
+            container.settingsStore.settings.collect { settings ->
+                container.earconPlayer.isEnabled = settings.earconsEnabled
+            }
+        }
+
+        // Mirror VisualMemoryStore entries reactively into VisionRuntimeState.
+        serviceScope.launch {
+            container.visualMemoryStore.entries.collect { entries ->
+                container.stateHolder.update {
+                    it.copy(
+                        memoryCount = entries.size,
+                        recentMemories = entries.take(5),
+                    )
+                }
+            }
+        }
+
+        // Keep the single persistent notification synchronized with server, model, and live states.
         serviceScope.launch {
             combine(
                 container.openAiLocalServer.state,
@@ -131,6 +194,8 @@ class AiVisionService : Service() {
                     serverState = server,
                     liteRtState = liteRt,
                     isLiveRunning = runtime.isLiveRunning,
+                    isGeminiLiveActive = runtime.isGeminiLiveActive,
+                    voiceTranslateActive = runtime.voiceTranslateActive,
                     isBusyCapture = runtime.isBusyCapture,
                     liveMode = settings.liveMode,
                 )
@@ -149,8 +214,8 @@ class AiVisionService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP_SERVICE) {
-            serviceScope.launch {
-                stopLiveVisionInternal()
+            serviceScope.launch(Dispatchers.IO) {
+                stopAllLiveModesSuspend()
                 disconnectVisorInternal()
                 container.openAiLocalServer.stop()
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -186,8 +251,10 @@ class AiVisionService : Service() {
 
             ACTION_DISCONNECT_VDK -> {
                 container.settingsStore.setVdkAutoConnect(false)
-                stopLiveVisionInternal()
-                disconnectVisorInternal()
+                serviceScope.launch(Dispatchers.IO) {
+                    stopAllLiveModesSuspend()
+                    disconnectVisorInternal()
+                }
             }
 
             ACTION_DESCRIBE_SCENE -> {
@@ -198,16 +265,59 @@ class AiVisionService : Service() {
                 serviceScope.launch { captureAndAnalyze(PhotoAnalysisMode.READ_TEXT) }
             }
 
+            ACTION_TRANSLATE_PHOTO -> {
+                serviceScope.launch { captureAndAnalyze(PhotoAnalysisMode.TRANSLATE_TEXT) }
+            }
+
             ACTION_START_LIVE -> {
-                serviceScope.launch { startLiveVision() }
+                serviceScope.launch {
+                    if (container.settingsStore.current.liveMode == LiveAnalysisMode.GEMINI_LIVE) {
+                        startGeminiLive()
+                    } else {
+                        startLiveVision()
+                    }
+                }
             }
 
             ACTION_STOP_LIVE -> {
-                serviceScope.launch { stopLiveVision(announce = true) }
+                serviceScope.launch { stopAllLiveWithAnnouncement() }
             }
 
             ACTION_TOGGLE_LIVE -> {
                 serviceScope.launch { toggleLiveVision() }
+            }
+
+            ACTION_START_GEMINI_LIVE -> {
+                serviceScope.launch { startGeminiLive() }
+            }
+
+            ACTION_STOP_GEMINI_LIVE -> {
+                serviceScope.launch { stopGeminiLive(announce = true) }
+            }
+
+            ACTION_TOGGLE_GEMINI_LIVE -> {
+                serviceScope.launch { toggleGeminiLive() }
+            }
+
+            ACTION_START_VOICE_TRANSLATE -> {
+                serviceScope.launch { startVoiceLiveTranslate() }
+            }
+
+            ACTION_STOP_VOICE_TRANSLATE -> {
+                serviceScope.launch { stopVoiceLiveTranslate(announce = true) }
+            }
+
+            ACTION_TOGGLE_VOICE_TRANSLATE -> {
+                serviceScope.launch { toggleVoiceLiveTranslate() }
+            }
+
+            ACTION_RECALL_MEMORY -> {
+                val query = intent.getStringExtra(EXTRA_QUERY).orEmpty()
+                serviceScope.launch { recallVisualMemory(query, voiceRequest = null) }
+            }
+
+            ACTION_CLEAR_MEMORY -> {
+                container.visualMemoryStore.clear()
             }
 
             ACTION_TAKE_LIVE_PHOTO -> {
@@ -220,7 +330,7 @@ class AiVisionService : Service() {
             ACTION_REPEAT_LAST -> {
                 val text = intent.getStringExtra(EXTRA_TEXT)
                     ?: container.stateHolder.current.lastAnnouncement
-                if (text.isNotBlank()) {
+                if (text.isNotBlank() && !isGeminiLiveSessionActive()) {
                     serviceScope.launch {
                         speechOut.speak(visorFlow.value, text, container.settingsStore.current)
                     }
@@ -233,7 +343,7 @@ class AiVisionService : Service() {
                         container.settingsStore.setVdkAutoConnect(true)
                         if (connectionJob?.isActive != true) startVisorConnectionLoop()
                     } else {
-                        refreshScopesAndStreams()
+                        refreshScopesOnceAfterUserConsent()
                     }
                 }
             }
@@ -258,8 +368,9 @@ class AiVisionService : Service() {
 
     override fun onDestroy() {
         unregisterScreenReceiver()
-        stopLiveVisionInternal()
+        stopAllLiveModesImmediate()
         disconnectVisorInternal()
+        container.earconPlayer.releaseTracks()
         container.openAiLocalServer.close()
         speechOut.close()
         serviceScope.cancel()
@@ -267,6 +378,8 @@ class AiVisionService : Service() {
             it.copy(
                 isServiceRunning = false,
                 isLiveRunning = false,
+                voiceTranslateActive = false,
+                geminiLiveState = GeminiLiveState.Idle,
                 activeOperation = ActiveOperation.IDLE,
                 visorConnection = VisorConnectionState.DISCONNECTED,
             )
@@ -294,7 +407,7 @@ class AiVisionService : Service() {
     }
 
     // -------------------------------------------------------------------------
-    // Single Visor VDK connection & streams (CAMERA, INPUTS, VOICE, STATE)
+    // Single Visor VDK connection & streams (Core + Optional Scopes)
     // -------------------------------------------------------------------------
 
     private fun refreshVisorInstalledState() {
@@ -387,8 +500,8 @@ class AiVisionService : Service() {
                 var lastAppliedOpenKey: Pair<String, Set<Scope>>? = null
 
                 try {
-                    // Never call visor.scopes() inside visor.state.collect:
-                    // KitClient.hello() emits a fresh VisorState.Open instance on every call.
+                    // INVARIANT: Never call visor.scopes() inside visor.state.collect!
+                    // VisorState.Open is a regular class; KitClient.hello() pushes a new instance.
                     // Always read welcome.granted directly and deduplicate by (visorVersion, granted).
                     visor.state.collect { state ->
                         when (state) {
@@ -441,7 +554,7 @@ class AiVisionService : Service() {
                     Log.w(TAG, "Visor session monitor ended: ${e.javaClass.simpleName}")
                 } finally {
                     streamSupervisorJob?.cancel()
-                    stopLiveVisionInternal()
+                    stopAllLiveModesImmediate()
                     if (visorFlow.value === visor) {
                         visorFlow.value = null
                     }
@@ -456,10 +569,10 @@ class AiVisionService : Service() {
 
     /**
      * Triggered ONCE after an explicit user [com.macedonga.visor.kit.RequestScopes] callback.
-     * Calling [Visor.scopes] invokes `KitClient.hello()`, which pushes the refreshed Welcome into
-     * `visor.state` once; our deduplicated collector handles stream updates if scopes changed.
+     * `visor.scopes()` invokes `KitClient.hello()`, which pushes the updated Welcome into
+     * `visor.state` once; our deduplicated collector restarts streams ONLY if scopes changed.
      */
-    private suspend fun refreshScopesAndStreams(targetVisor: Visor? = visorFlow.value) {
+    private suspend fun refreshScopesOnceAfterUserConsent(targetVisor: Visor? = visorFlow.value) {
         val visor = targetVisor ?: return
         val granted = runCatching { visor.scopes() }.getOrElse { return }
         container.stateHolder.update { it.copy(grantedScopes = granted) }
@@ -476,6 +589,14 @@ class AiVisionService : Service() {
             }
             if (Scope.VOICE in granted) {
                 launch { collectVoiceRequests(visor) }
+            }
+            // Optional Astra Local gyro stream (gracefully skipped if Scope.MOTION not granted).
+            if (Scope.MOTION in granted) {
+                launch { collectGlassesMotion(visor) }
+            }
+            // Optional Visor Assistant tool bridge (gracefully skipped if Scope.ASSISTANT not granted).
+            if (Scope.ASSISTANT in granted) {
+                launch { collectAssistantTools(visor) }
             }
         }
     }
@@ -498,10 +619,243 @@ class AiVisionService : Service() {
                             battery = status.battery,
                             charging = status.charging,
                             worn = status.worn,
+                            folded = status.folded,
+                            thermal = status.thermal,
+                            throttling = status.throttling,
                         ),
                     )
                 }
+                enforceXrGuardrailIfNeeded(status)
             }
+    }
+
+    /**
+     * Android XR Wear-State & Thermal/Battery Guardrail:
+     * Automatically pauses active Live Vision, Gemini Live, or Voice Translate when the glasses
+     * are taken off, folded, overheating, or critically low on battery.
+     */
+    private fun enforceXrGuardrailIfNeeded(status: GlassesStatus) {
+        val settings = container.settingsStore.current
+        if (!settings.autoPauseUnwornOrThermal) return
+
+        val runtime = container.stateHolder.current
+        val anyLiveActive = runtime.isLiveRunning ||
+            runtime.isGeminiLiveActive ||
+            runtime.voiceTranslateActive ||
+            liveJob?.isActive == true ||
+            geminiLiveJob?.isActive == true ||
+            voiceTranslateJob?.isActive == true
+        if (!anyLiveActive) return
+
+        val pauseReason = evaluateXrPauseReason(status) ?: return
+        serviceScope.launch {
+            pauseAllLiveForXrGuardrail(pauseReason)
+        }
+    }
+
+    private suspend fun pauseAllLiveForXrGuardrail(pauseReason: String) {
+        val didPause = liveLifecycleMutex.withLock {
+            val runtime = container.stateHolder.current
+            val anyLiveActive = runtime.isLiveRunning ||
+                runtime.isGeminiLiveActive ||
+                runtime.voiceTranslateActive ||
+                liveJob?.isActive == true ||
+                geminiLiveJob?.isActive == true ||
+                voiceTranslateJob?.isActive == true
+            if (!anyLiveActive) return@withLock false
+
+            Log.i(TAG, "XR safety guardrail triggered: $pauseReason")
+            stopAllLiveModesUnlocked()
+            container.stateHolder.update { it.copy(livePausedReason = pauseReason) }
+            true
+        }
+        if (!didPause) return
+
+        val settings = container.settingsStore.current
+        container.earconPlayer.play(Earcon.ALERT)
+        val spoken = getString(R.string.spoken_xr_guardrail_paused, pauseReason)
+        container.stateHolder.recordAnnouncement(spoken, AnalysisSource.SYSTEM, addToHistory = false)
+        speechOut.cueError(settings.hapticFeedback)
+        speechOut.speak(visorFlow.value, spoken, settings)
+    }
+
+    private fun evaluateXrPauseReason(status: GlassesStatus): String? =
+        evaluateXrPauseReasonValues(
+            folded = status.folded,
+            worn = status.worn,
+            thermal = status.thermal,
+            battery = status.battery,
+            charging = status.charging,
+        )
+
+    private fun evaluateXrPauseReasonFromSnapshot(glasses: GlassesSnapshot?): String? {
+        if (glasses == null) return null
+        return evaluateXrPauseReasonValues(
+            folded = glasses.folded,
+            worn = glasses.worn,
+            thermal = glasses.thermal,
+            battery = glasses.battery,
+            charging = glasses.charging,
+        )
+    }
+
+    private fun evaluateXrPauseReasonValues(
+        folded: Boolean?,
+        worn: Boolean?,
+        thermal: ThermalLevel?,
+        battery: Int?,
+        charging: Boolean?,
+    ): String? {
+        if (folded == true) {
+            return getString(R.string.guardrail_reason_folded)
+        }
+        if (worn == false) {
+            return getString(R.string.guardrail_reason_unworn)
+        }
+        if (thermal == ThermalLevel.SEVERE ||
+            thermal == ThermalLevel.CRITICAL ||
+            thermal == ThermalLevel.SHUTDOWN
+        ) {
+            return getString(R.string.guardrail_reason_thermal)
+        }
+        if (battery != null && battery <= CRITICAL_BATTERY_PERCENT && charging != true) {
+            return getString(R.string.guardrail_reason_low_battery, battery)
+        }
+        return null
+    }
+
+    private suspend fun checkXrGuardrailBeforeStart(settings: AppSettings): Boolean {
+        if (!settings.autoPauseUnwornOrThermal) return true
+        val reason = evaluateXrPauseReasonFromSnapshot(container.stateHolder.current.glasses) ?: return true
+        Log.i(TAG, "Blocked live start due to XR safety guardrail: $reason")
+        container.earconPlayer.play(Earcon.ALERT)
+        speechOut.cueError(settings.hapticFeedback)
+        container.stateHolder.update { it.copy(livePausedReason = reason) }
+        val spoken = getString(R.string.spoken_xr_guardrail_paused, reason)
+        container.stateHolder.recordAnnouncement(spoken, AnalysisSource.SYSTEM, addToHistory = false)
+        speechOut.speak(visorFlow.value, spoken, settings)
+        return false
+    }
+
+    private suspend fun collectGlassesMotion(visor: Visor) {
+        visor.glasses.motion(MOTION_RATE_HZ)
+            .catch { e ->
+                Log.w(TAG, "glasses.motion stream ended: ${(e as? KitException)?.code ?: e.javaClass.simpleName}")
+            }
+            .collect { sample ->
+                sceneChangeDetector.onMotionSample(sample)
+            }
+    }
+
+    private suspend fun collectAssistantTools(visor: Visor) {
+        visor.assistant.tools(AssistantToolsRegistry.SPECS)
+            .catch { e ->
+                Log.w(TAG, "assistant.tools stream ended: ${(e as? KitException)?.code ?: e.javaClass.simpleName}")
+            }
+            .collect { call ->
+                serviceScope.launch {
+                    handleAssistantToolCall(visor, call)
+                }
+            }
+    }
+
+    private suspend fun handleAssistantToolCall(visor: Visor, call: ToolCall) {
+        try {
+            val result = withTimeoutOrNull(ASSISTANT_TOOL_TIMEOUT_MS) {
+                when (call.tool) {
+                    AssistantToolsRegistry.TOOL_RECALL_MEMORY -> {
+                        val query = AssistantToolsRegistry.extractStringArg(call, "query")
+                        if (query.isNullOrBlank()) {
+                            Result.failure(
+                                IllegalArgumentException("Missing required 'query' argument for vision_recall_memory"),
+                            )
+                        } else {
+                            val recall = container.visualMemoryStore.recallAnswer(
+                                query = query,
+                                hybridRouter = container.hybridRouter,
+                                languageTag = Locale.getDefault().language,
+                            )
+                            Result.success(recall.answer)
+                        }
+                    }
+
+                    AssistantToolsRegistry.TOOL_DESCRIBE_NOW -> {
+                        val mode = AssistantToolsRegistry.extractPhotoMode(call)
+                        capturePhotoForAssistantTool(visor, mode, targetLanguageOverride = null)
+                    }
+
+                    AssistantToolsRegistry.TOOL_TRANSLATE_NOW -> {
+                        val target = AssistantToolsRegistry.extractTargetLanguage(
+                            call,
+                            container.settingsStore.current.targetLanguage,
+                        )
+                        capturePhotoForAssistantTool(visor, PhotoAnalysisMode.TRANSLATE_TEXT, target)
+                    }
+
+                    else -> Result.failure(IllegalArgumentException("Unknown tool: ${call.tool}"))
+                }
+            }
+
+            if (result == null) {
+                runCatching { visor.assistant.fail(call, getString(R.string.spoken_local_ai_timeout)) }
+            } else if (result.isSuccess) {
+                runCatching { visor.assistant.answer(call, result.getOrThrow()) }
+            } else {
+                val reason = result.exceptionOrNull()?.message ?: "Tool execution failed"
+                runCatching { visor.assistant.fail(call, reason) }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Assistant tool ${call.tool} failed: ${e.javaClass.simpleName}")
+            runCatching { visor.assistant.fail(call, e.message ?: "Tool execution failed") }
+        }
+    }
+
+    private suspend fun capturePhotoForAssistantTool(
+        visor: Visor,
+        mode: PhotoAnalysisMode,
+        targetLanguageOverride: TargetLanguage?,
+    ): Result<String> {
+        if (!captureInFlight.compareAndSet(false, true)) {
+            return Result.failure(IllegalStateException(getString(R.string.spoken_busy_try_again)))
+        }
+        val wasLive = container.stateHolder.current.isLiveRunning || container.stateHolder.current.isGeminiLiveActive
+        return try {
+            if (Scope.CAMERA !in container.stateHolder.current.grantedScopes) {
+                return Result.failure(IllegalStateException(getString(R.string.spoken_scope_camera_missing)))
+            }
+            container.earconPlayer.play(Earcon.CAPTURE)
+            val bitmap = captureDecodedHdBitmap(visor, wasLive)
+                ?: return Result.failure(IllegalStateException(getString(R.string.spoken_photo_no_uri)))
+            when (
+                val outcome = container.visionAnalyzer.analyzeHdPhoto(
+                    bitmap = bitmap,
+                    mode = mode,
+                    fromLivePhoto = wasLive,
+                    isVoiceTriggered = true,
+                    targetLanguageOverride = targetLanguageOverride,
+                    onStageChanged = { stage ->
+                        container.stateHolder.update { it.copy(activeOperation = stage) }
+                    },
+                    onStreamSentence = null,
+                )
+            ) {
+                is HdVisionOutcome.Spoken -> {
+                    container.stateHolder.recordAnnouncement(
+                        text = outcome.text,
+                        source = outcome.source,
+                        backendLabel = outcome.backendLabel,
+                        addToHistory = outcome.source != AnalysisSource.SYSTEM,
+                    )
+                    if (outcome.isError) Result.failure(IllegalStateException(outcome.text))
+                    else Result.success(outcome.text)
+                }
+            }
+        } finally {
+            captureInFlight.set(false)
+            restoreIdleOrLiveOperation()
+        }
     }
 
     private suspend fun collectGlassesInputs(visor: Visor) {
@@ -556,14 +910,18 @@ class AiVisionService : Service() {
             visorFlow.first { it != null }
         }
 
-        // Local AI voice queries can still answer via phone TTS even if glasses/Visor aren't open yet.
         if (intent == VoiceIntent.LOCAL_AI_QUERY) {
             handleLocalAiVoiceQuery(visor, request)
+            return
+        }
+        if (intent == VoiceIntent.RECALL_MEMORY) {
+            recallVisualMemory(request.text, voiceRequest = request)
             return
         }
 
         if (visor == null) {
             val msg = getString(R.string.spoken_visor_missing)
+            container.earconPlayer.play(Earcon.ALERT)
             container.stateHolder.recordAnnouncement(msg, AnalysisSource.SYSTEM, backendLabel = null)
             speechOut.speak(null, msg, container.settingsStore.current)
             return
@@ -575,24 +933,51 @@ class AiVisionService : Service() {
         when (VoiceCommandRouter.classify(request)) {
             VoiceIntent.LOCAL_AI_QUERY -> handleLocalAiVoiceQuery(visor, request)
 
+            VoiceIntent.RECALL_MEMORY -> recallVisualMemory(request.text, voiceRequest = request)
+
+            VoiceIntent.TRANSLATE_PHOTO -> captureAndAnalyze(PhotoAnalysisMode.TRANSLATE_TEXT, voiceRequest = request)
+
+            VoiceIntent.START_GEMINI_LIVE -> {
+                if (container.stateHolder.current.isGeminiLiveActive) {
+                    val msg = getString(R.string.spoken_gemini_live_already_running)
+                    speechOut.replyToVoiceRequest(visor, request, msg, container.settingsStore.current)
+                } else {
+                    val msg = getString(R.string.spoken_gemini_live_starting)
+                    speechOut.replyToVoiceRequest(visor, request, msg, container.settingsStore.current)
+                    startGeminiLive()
+                }
+            }
+
+            VoiceIntent.START_VOICE_TRANSLATE -> {
+                if (container.stateHolder.current.voiceTranslateActive) {
+                    val msg = getString(R.string.spoken_voice_translate_already_running)
+                    speechOut.replyToVoiceRequest(visor, request, msg, container.settingsStore.current)
+                } else {
+                    val lang = container.settingsStore.current.targetLanguage.nativeName
+                    val msg = getString(R.string.spoken_voice_translate_started, lang)
+                    speechOut.replyToVoiceRequest(visor, request, msg, container.settingsStore.current)
+                    startVoiceLiveTranslate(announceStart = false)
+                }
+            }
+
             VoiceIntent.STOP_LIVE -> {
-                stopLiveVision(announce = false)
+                container.earconPlayer.play(Earcon.LIVE_STOP)
+                stopAllLiveModesSuspend()
                 val msg = getString(R.string.spoken_live_stopped)
                 container.stateHolder.recordAnnouncement(msg, AnalysisSource.SYSTEM, addToHistory = false)
                 speechOut.replyToVoiceRequest(visor, request, msg, container.settingsStore.current)
             }
 
             VoiceIntent.START_LIVE -> {
-                if (container.stateHolder.current.isLiveRunning) {
+                if (container.settingsStore.current.liveMode == LiveAnalysisMode.GEMINI_LIVE) {
+                    val msg = getString(R.string.spoken_gemini_live_starting)
+                    speechOut.replyToVoiceRequest(visor, request, msg, container.settingsStore.current)
+                    startGeminiLive()
+                } else if (container.stateHolder.current.isLiveRunning) {
                     val msg = getString(R.string.spoken_live_already_running)
                     speechOut.replyToVoiceRequest(visor, request, msg, container.settingsStore.current)
                 } else {
-                    val mode = container.settingsStore.current.liveMode
-                    val msg = if (mode == LiveAnalysisMode.OCR) {
-                        getString(R.string.spoken_live_started_ocr)
-                    } else {
-                        getString(R.string.spoken_live_started_vlm)
-                    }
+                    val msg = liveStartSpokenMessage(container.settingsStore.current.liveMode)
                     speechOut.replyToVoiceRequest(visor, request, msg, container.settingsStore.current)
                     startLiveVision(announceStart = false)
                 }
@@ -610,6 +995,13 @@ class AiVisionService : Service() {
 
     private suspend fun handleLocalAiVoiceQuery(visor: Visor?, request: VoiceRequest) {
         val prompt = VoiceCommandRouter.extractLocalAiPrompt(request.text)
+        activeGeminiClient.get()?.takeIf { container.stateHolder.current.isGeminiLiveActive }?.let { liveClient ->
+            if (prompt.isNotBlank()) {
+                liveClient.sendTextPrompt(prompt)
+            }
+            return
+        }
+        container.earconPlayer.play(Earcon.THINKING)
         try {
             val result = withTimeoutOrNull(VOICE_AI_TIMEOUT_MS) {
                 container.hybridRouter.completeWithMetadata(
@@ -645,7 +1037,40 @@ class AiVisionService : Service() {
     }
 
     // -------------------------------------------------------------------------
-    // Mode 1: HD Photo Analysis (or HD Live Photo while live stream continues)
+    // Visual Memory Recall
+    // -------------------------------------------------------------------------
+
+    private suspend fun recallVisualMemory(query: String, voiceRequest: VoiceRequest?) {
+        activeGeminiClient.get()?.takeIf { container.stateHolder.current.isGeminiLiveActive }?.let { liveClient ->
+            val prompt = query.trim().ifEmpty {
+                if (VisionPrompts.isFrenchLocale()) {
+                    "Qu'est-ce que j'ai vu récemment ? Utilise vision_recall_memory."
+                } else {
+                    "What did I see recently? Use vision_recall_memory."
+                }
+            }
+            liveClient.sendTextPrompt(prompt)
+            return
+        }
+        container.earconPlayer.play(Earcon.THINKING)
+        val visor = visorFlow.value
+        val result = container.visualMemoryStore.recallAnswer(
+            query = query,
+            hybridRouter = container.hybridRouter,
+            languageTag = Locale.getDefault().language,
+        )
+        deliverOutput(
+            visor = visor,
+            voiceRequest = voiceRequest,
+            text = result.answer,
+            source = AnalysisSource.MEMORY_RECALL,
+            backendLabel = result.backendLabel ?: getString(R.string.memory_backend_local_log),
+            isError = false,
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // Mode 1: HD Photo Analysis / Translation (with Streaming Sentence Delivery)
     // -------------------------------------------------------------------------
 
     private suspend fun captureAndAnalyze(
@@ -655,16 +1080,23 @@ class AiVisionService : Service() {
         val settings = container.settingsStore.current
         if (!captureInFlight.compareAndSet(false, true)) {
             val busyMsg = getString(R.string.spoken_busy_try_again)
-            if (voiceRequest != null) {
-                speechOut.replyToVoiceRequest(visorFlow.value, voiceRequest, busyMsg, settings)
-            } else {
-                speechOut.speak(visorFlow.value, busyMsg, settings)
+            if (!isGeminiLiveSessionActive()) {
+                if (voiceRequest != null) {
+                    speechOut.replyToVoiceRequest(visorFlow.value, voiceRequest, busyMsg, settings)
+                } else {
+                    speechOut.speak(visorFlow.value, busyMsg, settings)
+                }
             }
             return
         }
 
+        // Zero-silence audio UX: play earcon immediately BEFORE async camera IPC!
+        container.earconPlayer.play(
+            if (mode == PhotoAnalysisMode.TRANSLATE_TEXT) Earcon.TRANSLATE else Earcon.CAPTURE,
+        )
+
         val visor = visorFlow.value
-        val wasLive = container.stateHolder.current.isLiveRunning
+        val wasLive = container.stateHolder.current.isLiveRunning || container.stateHolder.current.isGeminiLiveActive
         try {
             if (visor == null) {
                 val msg = getString(R.string.spoken_visor_missing)
@@ -685,12 +1117,8 @@ class AiVisionService : Service() {
             speechOut.cueCaptureStart(settings.hapticFeedback)
             container.stateHolder.update { it.copy(activeOperation = ActiveOperation.CAPTURING_PHOTO) }
 
-            val uriString: String? = try {
-                if (wasLive) {
-                    visor.camera.takeLivePhoto().uri
-                } else {
-                    visor.camera.takePhoto().uri
-                }
+            val bitmap = try {
+                captureDecodedHdBitmap(visor, wasLive)
             } catch (e: KitException) {
                 val errMsg = when (e.code) {
                     ErrorCode.SCOPE_DENIED -> getString(R.string.spoken_scope_camera_missing)
@@ -701,44 +1129,67 @@ class AiVisionService : Service() {
                 return
             }
 
-            if (uriString.isNullOrBlank()) {
-                val msg = getString(R.string.spoken_photo_no_uri)
-                deliverOutput(visor, voiceRequest, msg, AnalysisSource.SYSTEM, backendLabel = null, isError = true)
-                return
-            }
-
-            val bitmap = withContext(Dispatchers.IO) {
-                ImageUtils.decodeBitmapFromUri(this@AiVisionService, uriString, HD_OCR_MAX_DIM)
-            }
             if (bitmap == null) {
                 val msg = getString(R.string.spoken_photo_no_uri)
                 deliverOutput(visor, voiceRequest, msg, AnalysisSource.SYSTEM, backendLabel = null, isError = true)
                 return
             }
 
-            try {
-                when (
-                    val outcome = container.visionAnalyzer.analyzeHdPhoto(
-                        bitmap = bitmap,
-                        mode = mode,
-                        fromLivePhoto = wasLive,
-                        isVoiceTriggered = voiceRequest != null,
-                        onStageChanged = { stage ->
-                            container.stateHolder.update { it.copy(activeOperation = stage) }
-                        },
-                    )
+            var isFirstStreamedSentence = true
+            val streamCallback: (suspend (String) -> Unit)? =
+                if (voiceRequest == null &&
+                    !isGeminiLiveSessionActive() &&
+                    settings.streamingSentenceSpeech &&
+                    mode == PhotoAnalysisMode.DESCRIBE_SCENE
                 ) {
-                    is HdVisionOutcome.Spoken -> deliverOutput(
-                        visor = visor,
-                        voiceRequest = voiceRequest,
-                        text = outcome.text,
-                        source = outcome.source,
-                        backendLabel = outcome.backendLabel,
-                        isError = outcome.isError,
-                    )
+                    { sentence ->
+                        if (!isGeminiLiveSessionActive()) {
+                            val flush = isFirstStreamedSentence
+                            isFirstStreamedSentence = false
+                            speechOut.speak(visor, sentence, container.settingsStore.current, interruptPhoneTts = flush)
+                        }
+                    }
+                } else {
+                    null
                 }
-            } finally {
-                if (!bitmap.isRecycled) bitmap.recycle()
+
+            when (
+                val outcome = container.visionAnalyzer.analyzeHdPhoto(
+                    bitmap = bitmap,
+                    mode = mode,
+                    fromLivePhoto = wasLive,
+                    isVoiceTriggered = voiceRequest != null,
+                    onStageChanged = { stage ->
+                        if (stage == ActiveOperation.ANALYZING_VLM) {
+                            container.earconPlayer.play(Earcon.THINKING)
+                        } else if (stage == ActiveOperation.TRANSLATING) {
+                            container.earconPlayer.play(Earcon.TRANSLATE)
+                        }
+                        container.stateHolder.update { it.copy(activeOperation = stage) }
+                    },
+                    onStreamSentence = streamCallback,
+                )
+            ) {
+                is HdVisionOutcome.Spoken -> {
+                    if (outcome.alreadySpokenViaStreaming) {
+                        speechOut.cueSuccess(settings.hapticFeedback)
+                        container.stateHolder.recordAnnouncement(
+                            text = outcome.text,
+                            source = outcome.source,
+                            backendLabel = outcome.backendLabel,
+                            addToHistory = true,
+                        )
+                    } else {
+                        deliverOutput(
+                            visor = visor,
+                            voiceRequest = voiceRequest,
+                            text = outcome.text,
+                            source = outcome.source,
+                            backendLabel = outcome.backendLabel,
+                            isError = outcome.isError,
+                        )
+                    }
+                }
             }
         } catch (e: CancellationException) {
             throw e
@@ -748,11 +1199,19 @@ class AiVisionService : Service() {
             deliverOutput(visor, voiceRequest, msg, AnalysisSource.SYSTEM, backendLabel = null, isError = true)
         } finally {
             captureInFlight.set(false)
-            container.stateHolder.update {
-                it.copy(
-                    activeOperation = if (it.isLiveRunning) ActiveOperation.LIVE_RUNNING else ActiveOperation.IDLE,
-                )
-            }
+            restoreIdleOrLiveOperation()
+        }
+    }
+
+    private suspend fun captureDecodedHdBitmap(visor: Visor, wasLive: Boolean): Bitmap? {
+        val uriString = if (wasLive) {
+            visor.camera.takeLivePhoto().uri
+        } else {
+            visor.camera.takePhoto().uri
+        }
+        if (uriString.isNullOrBlank()) return null
+        return withContext(Dispatchers.IO) {
+            ImageUtils.decodeBitmapFromUri(this@AiVisionService, uriString, HD_OCR_MAX_DIM)
         }
     }
 
@@ -766,6 +1225,7 @@ class AiVisionService : Service() {
     ) {
         val settings = container.settingsStore.current
         if (isError) {
+            container.earconPlayer.play(Earcon.ALERT)
             speechOut.cueError(settings.hapticFeedback)
         } else {
             speechOut.cueSuccess(settings.hapticFeedback)
@@ -776,6 +1236,8 @@ class AiVisionService : Service() {
             backendLabel = backendLabel,
             addToHistory = source != AnalysisSource.SYSTEM,
         )
+        // Avoid talking over Gemini Live's full-duplex LiveAudioPlayout stream.
+        if (isGeminiLiveSessionActive()) return
         if (voiceRequest != null) {
             speechOut.replyToVoiceRequest(visor, voiceRequest, text, settings)
         } else {
@@ -783,24 +1245,67 @@ class AiVisionService : Service() {
         }
     }
 
+    private fun isGeminiLiveSessionActive(): Boolean =
+        container.stateHolder.current.isGeminiLiveActive || activeGeminiClient.get() != null
+
     // -------------------------------------------------------------------------
-    // Mode 2: Real-Time Live Vision (LiveVideoDecoder + throttled OCR / Hybrid VLM)
+    // Mode 2: Astra Local Real-Time Live Vision (Smart Frame Gating + OCR/VLM/Translate)
     // -------------------------------------------------------------------------
 
-    private suspend fun toggleLiveVision() {
-        if (container.stateHolder.current.isLiveRunning) {
-            stopLiveVision(announce = true)
+    private suspend fun toggleLiveVision() = liveLifecycleMutex.withLock {
+        val runtime = container.stateHolder.current
+        if (runtime.isLiveRunning || runtime.isGeminiLiveActive || liveJob?.isActive == true || geminiLiveJob?.isActive == true) {
+            stopAllLiveWithAnnouncementUnlocked()
+        } else if (container.settingsStore.current.liveMode == LiveAnalysisMode.GEMINI_LIVE) {
+            startGeminiLiveUnlocked()
         } else {
-            startLiveVision(announceStart = true)
+            startLiveVisionUnlocked(announceStart = true)
         }
     }
 
-    private suspend fun startLiveVision(announceStart: Boolean = true) {
+    private suspend fun toggleGeminiLive() = liveLifecycleMutex.withLock {
+        if (container.stateHolder.current.isGeminiLiveActive || geminiLiveJob?.isActive == true) {
+            stopGeminiLiveUnlockedWithAnnouncement(announce = true)
+        } else {
+            startGeminiLiveUnlocked()
+        }
+    }
+
+    private suspend fun toggleVoiceLiveTranslate() = liveLifecycleMutex.withLock {
+        if (container.stateHolder.current.voiceTranslateActive || voiceTranslateJob?.isActive == true) {
+            stopVoiceLiveTranslateUnlockedWithAnnouncement(announce = true)
+        } else {
+            startVoiceLiveTranslateUnlocked(announceStart = true)
+        }
+    }
+
+    private suspend fun startLiveVision(
+        announceStart: Boolean = true,
+        overrideMode: LiveAnalysisMode? = null,
+    ) = liveLifecycleMutex.withLock {
+        startLiveVisionUnlocked(announceStart = announceStart, overrideMode = overrideMode)
+    }
+
+    private suspend fun startLiveVisionUnlocked(
+        announceStart: Boolean = true,
+        overrideMode: LiveAnalysisMode? = null,
+    ) {
         if (liveJob?.isActive == true) return
+        stopGeminiLiveUnlocked(resetState = true)
+
         val settings = container.settingsStore.current
+        val effectiveMode = overrideMode ?: settings.liveMode
+        if (effectiveMode == LiveAnalysisMode.GEMINI_LIVE) {
+            startGeminiLiveUnlocked()
+            return
+        }
+
+        if (!checkXrGuardrailBeforeStart(settings)) return
+
         val visor = visorFlow.value
         if (visor == null) {
             val msg = getString(R.string.spoken_visor_missing)
+            container.earconPlayer.play(Earcon.ALERT)
             speechOut.cueError(settings.hapticFeedback)
             container.stateHolder.recordAnnouncement(msg, AnalysisSource.SYSTEM, addToHistory = false)
             speechOut.speak(null, msg, settings)
@@ -812,6 +1317,7 @@ class AiVisionService : Service() {
             container.stateHolder.update { it.copy(grantedScopes = freshScopes) }
             if (Scope.CAMERA !in freshScopes) {
                 val msg = getString(R.string.spoken_scope_camera_missing)
+                container.earconPlayer.play(Earcon.ALERT)
                 speechOut.cueError(settings.hapticFeedback)
                 container.stateHolder.recordAnnouncement(msg, AnalysisSource.SYSTEM, addToHistory = false)
                 speechOut.speak(visor, msg, settings)
@@ -819,11 +1325,12 @@ class AiVisionService : Service() {
             }
         }
 
+        container.earconPlayer.play(Earcon.LIVE_START)
         liveStoppedByUser.set(false)
         liveAnalysisInFlight.set(false)
         liveVlmFallbackNotified.set(false)
-        lastLiveAnalysisStartMs.set(0L)
         deduplicator.reset()
+        sceneChangeDetector.reset()
 
         speechOut.cueLiveStarted(settings.hapticFeedback)
         container.stateHolder.update {
@@ -832,29 +1339,49 @@ class AiVisionService : Service() {
                 activeOperation = ActiveOperation.LIVE_STARTING,
                 liveFrameCount = 0,
                 liveAnalysisCount = 0,
+                smartSkippedFrames = 0,
+                livePausedReason = null,
             )
         }
 
         if (announceStart) {
-            val startMsg = if (settings.liveMode == LiveAnalysisMode.OCR) {
-                getString(R.string.spoken_live_started_ocr)
-            } else {
-                getString(R.string.spoken_live_started_vlm)
-            }
+            val startMsg = liveStartSpokenMessage(effectiveMode)
             container.stateHolder.recordAnnouncement(startMsg, AnalysisSource.SYSTEM, addToHistory = false)
             serviceScope.launch { speechOut.speak(visor, startMsg, container.settingsStore.current) }
         }
 
-        liveJob = serviceScope.launch(Dispatchers.Default) {
-            runLiveStream(visor)
+        val job = serviceScope.launch(Dispatchers.Default, start = CoroutineStart.LAZY) {
+            runLocalLiveStream(visor, overrideMode)
         }
+        liveJob = job
+        job.start()
     }
 
-    private suspend fun stopLiveVision(announce: Boolean) {
-        val wasRunning = container.stateHolder.current.isLiveRunning || liveJob?.isActive == true
-        stopLiveVisionInternal()
-        if (wasRunning && announce) {
+    private fun liveStartSpokenMessage(mode: LiveAnalysisMode): String = when (mode) {
+        LiveAnalysisMode.OCR -> getString(R.string.spoken_live_started_ocr)
+        LiveAnalysisMode.LIVE_TRANSLATE_CAMERA -> getString(
+            R.string.spoken_live_started_translate,
+            container.settingsStore.current.targetLanguage.nativeName,
+        )
+        else -> getString(R.string.spoken_live_started_vlm)
+    }
+
+    private suspend fun stopAllLiveWithAnnouncement() = liveLifecycleMutex.withLock {
+        stopAllLiveWithAnnouncementUnlocked()
+    }
+
+    private suspend fun stopAllLiveWithAnnouncementUnlocked() {
+        val runtime = container.stateHolder.current
+        val wasRunning = runtime.isLiveRunning ||
+            runtime.isGeminiLiveActive ||
+            runtime.voiceTranslateActive ||
+            liveJob?.isActive == true ||
+            geminiLiveJob?.isActive == true ||
+            voiceTranslateJob?.isActive == true
+        stopAllLiveModesUnlocked()
+        if (wasRunning) {
             val settings = container.settingsStore.current
+            container.earconPlayer.play(Earcon.LIVE_STOP)
             speechOut.cueLiveStopped(settings.hapticFeedback)
             val msg = getString(R.string.spoken_live_stopped)
             container.stateHolder.recordAnnouncement(msg, AnalysisSource.SYSTEM, addToHistory = false)
@@ -862,11 +1389,55 @@ class AiVisionService : Service() {
         }
     }
 
-    private fun stopLiveVisionInternal() {
+    private suspend fun stopAllLiveModesSuspend() = liveLifecycleMutex.withLock {
+        stopAllLiveModesUnlocked()
+    }
+
+    private suspend fun stopAllLiveModesUnlocked() {
+        cancelFallbackJob()
+        stopLiveVisionUnlocked()
+        stopGeminiLiveUnlocked(resetState = true)
+        stopVoiceTranslateUnlocked()
+    }
+
+    /** Non-suspending teardown for [onDestroy] and session-disconnect `finally` blocks. */
+    private fun stopAllLiveModesImmediate() {
+        cancelFallbackJob()
         liveStoppedByUser.set(true)
+        geminiStoppedByUser.set(true)
+        activeGeminiClient.getAndSet(null)?.close()
         liveJob?.cancel()
         liveJob = null
+        geminiLiveJob?.cancel()
+        geminiLiveJob = null
+        voiceTranslateJob?.cancel()
+        voiceTranslateJob = null
         liveAnalysisInFlight.set(false)
+        geminiFrameEncodingInFlight.set(false)
+        sceneChangeDetector.reset()
+        container.stateHolder.update {
+            it.copy(
+                isLiveRunning = false,
+                voiceTranslateActive = false,
+                geminiLiveState = GeminiLiveState.Idle,
+                activeOperation = if (captureInFlight.get()) it.activeOperation else ActiveOperation.IDLE,
+            )
+        }
+    }
+
+    private fun cancelFallbackJob() {
+        val pendingFallback = fallbackJob
+        fallbackJob = null
+        pendingFallback?.cancel()
+    }
+
+    private suspend fun stopLiveVisionUnlocked() {
+        liveStoppedByUser.set(true)
+        val previous = liveJob
+        liveJob = null
+        previous?.cancelAndJoin()
+        liveAnalysisInFlight.set(false)
+        sceneChangeDetector.reset()
         container.stateHolder.update {
             it.copy(
                 isLiveRunning = false,
@@ -875,19 +1446,21 @@ class AiVisionService : Service() {
         }
     }
 
-    private suspend fun runLiveStream(visor: Visor) {
+    private suspend fun runLocalLiveStream(visor: Visor, modeOverride: LiveAnalysisMode?) {
+        val myJob = currentCoroutineContext()[Job]
         val config = LiveConfig {
             quality = LiveQuality.LOW
             frameRate = 7
             audio = false
         }
+        var localFrameCount = 0
 
         try {
             coroutineScope {
                 val frameScope = this
                 LiveVideoDecoder { image, _ ->
                     // Runs synchronously on decoder thread; image is only valid until this callback returns.
-                    val frameCount = container.stateHolder.current.liveFrameCount + 1
+                    val frameCount = ++localFrameCount
                     if (frameCount == 1 || frameCount % 10 == 0) {
                         container.stateHolder.update {
                             it.copy(
@@ -901,15 +1474,48 @@ class AiVisionService : Service() {
                         }
                     }
 
-                    if (captureInFlight.get()) return@LiveVideoDecoder
+                    if (captureInFlight.get() || liveAnalysisInFlight.get()) return@LiveVideoDecoder
+                    if (image.format != ImageFormat.YUV_420_888) return@LiveVideoDecoder
+                    val planes = image.planes
+                    if (planes.size < 3) return@LiveVideoDecoder
+
+                    val crop = image.cropRect
+                    val cropLeft = (crop.left.coerceAtLeast(0)) and 1.inv()
+                    val cropTop = (crop.top.coerceAtLeast(0)) and 1.inv()
+                    val rawWidth = (crop.width().coerceAtMost(image.width - cropLeft)) and 1.inv()
+                    val rawHeight = (crop.height().coerceAtMost(image.height - cropTop)) and 1.inv()
+                    if (rawWidth <= 0 || rawHeight <= 0) return@LiveVideoDecoder
 
                     val now = SystemClock.elapsedRealtime()
-                    val intervalMs = container.settingsStore.current.liveIntervalMs
-                    val lastStart = lastLiveAnalysisStartMs.get()
-                    if (now - lastStart < intervalMs) return@LiveVideoDecoder
+                    val currentSettings = container.settingsStore.current
+                    val yPlane = planes[0]
+                    // Zero-allocation Y-plane pre-gating before copying full NV21/chroma arrays.
+                    val decision = sceneChangeDetector.evaluateYPlane(
+                        yBuffer = yPlane.buffer,
+                        rowStride = yPlane.rowStride,
+                        pixelStride = yPlane.pixelStride,
+                        cropLeft = cropLeft,
+                        cropTop = cropTop,
+                        width = rawWidth,
+                        height = rawHeight,
+                        nowMs = now,
+                        minIntervalMs = currentSettings.liveIntervalMs,
+                        smartGatingEnabled = currentSettings.smartFrameGating,
+                        sensitivity = currentSettings.sceneSensitivity,
+                    )
+
+                    if (!decision.shouldAnalyze) {
+                        if (decision.reason == YuvSceneChangeDetector.TriggerReason.SKIPPED_STATIC ||
+                            decision.reason == YuvSceneChangeDetector.TriggerReason.SKIPPED_MOVING
+                        ) {
+                            container.stateHolder.update {
+                                it.copy(smartSkippedFrames = it.smartSkippedFrames + 1)
+                            }
+                        }
+                        return@LiveVideoDecoder
+                    }
 
                     if (!liveAnalysisInFlight.compareAndSet(false, true)) return@LiveVideoDecoder
-
                     val extracted = try {
                         YuvFrameConverter.extractFrame(image)
                     } catch (_: Exception) {
@@ -919,11 +1525,11 @@ class AiVisionService : Service() {
                         liveAnalysisInFlight.set(false)
                         return@LiveVideoDecoder
                     }
+                    sceneChangeDetector.markAnalyzed(extracted, now)
 
-                    lastLiveAnalysisStartMs.set(now)
                     frameScope.launch(Dispatchers.Default) {
                         try {
-                            processLiveFrame(visor, extracted)
+                            processLiveFrame(visor, extracted, modeOverride)
                         } finally {
                             liveAnalysisInFlight.set(false)
                         }
@@ -942,6 +1548,7 @@ class AiVisionService : Service() {
             if (!liveStoppedByUser.get()) {
                 val reason = localizedLiveFailureReason(e)
                 val msg = getString(R.string.spoken_live_ended_reason, reason)
+                container.earconPlayer.play(Earcon.ALERT)
                 speechOut.cueError(container.settingsStore.current.hapticFeedback)
                 container.stateHolder.recordAnnouncement(msg, AnalysisSource.SYSTEM, addToHistory = false)
                 speechOut.speak(visorFlow.value, msg, container.settingsStore.current)
@@ -950,29 +1557,42 @@ class AiVisionService : Service() {
             if (!liveStoppedByUser.get()) {
                 Log.w(TAG, "Live stream error: ${e.javaClass.simpleName}")
                 val msg = getString(R.string.spoken_live_ended_reason, getString(R.string.reason_generic))
+                container.earconPlayer.play(Earcon.ALERT)
                 speechOut.cueError(container.settingsStore.current.hapticFeedback)
                 container.stateHolder.recordAnnouncement(msg, AnalysisSource.SYSTEM, addToHistory = false)
                 speechOut.speak(visorFlow.value, msg, container.settingsStore.current)
             }
         } finally {
-            liveAnalysisInFlight.set(false)
-            container.stateHolder.update {
-                it.copy(
-                    isLiveRunning = false,
-                    activeOperation = if (captureInFlight.get()) it.activeOperation else ActiveOperation.IDLE,
-                )
+            if (liveJob === myJob) {
+                liveJob = null
+                liveAnalysisInFlight.set(false)
+                container.stateHolder.update {
+                    it.copy(
+                        isLiveRunning = false,
+                        activeOperation = when {
+                            captureInFlight.get() -> it.activeOperation
+                            it.isGeminiLiveActive -> ActiveOperation.GEMINI_LIVE_RUNNING
+                            else -> ActiveOperation.IDLE
+                        },
+                    )
+                }
             }
         }
     }
 
-    private suspend fun processLiveFrame(visor: Visor, frame: CapturedYuvFrame) {
+    private suspend fun processLiveFrame(
+        visor: Visor,
+        frame: CapturedYuvFrame,
+        modeOverride: LiveAnalysisMode?,
+    ) {
         val settings = container.settingsStore.current
         container.stateHolder.update { it.copy(liveAnalysisCount = it.liveAnalysisCount + 1) }
 
-        val outcome = container.visionAnalyzer.analyzeLiveFrame(frame)
+        val outcome = container.visionAnalyzer.analyzeLiveFrame(frame, modeOverride)
         if (outcome.vlmFallbackTriggered) {
             if (liveVlmFallbackNotified.compareAndSet(false, true)) {
                 val notice = getString(R.string.spoken_live_vlm_fallback_notice)
+                container.earconPlayer.play(Earcon.ALERT)
                 container.stateHolder.recordAnnouncement(notice, AnalysisSource.SYSTEM, addToHistory = false)
                 speechOut.speak(visor, notice, settings)
             }
@@ -982,12 +1602,492 @@ class AiVisionService : Service() {
 
         val spoken = outcome.text
         if (!spoken.isNullOrBlank() && deduplicator.shouldSpeak(spoken)) {
+            if (outcome.source == AnalysisSource.TRANSLATE_LIVE) {
+                container.earconPlayer.play(Earcon.TRANSLATE)
+            }
             container.stateHolder.recordAnnouncement(
                 text = spoken,
                 source = outcome.source,
                 backendLabel = outcome.backendLabel,
             )
             speechOut.speak(visor, spoken, settings, interruptPhoneTts = false)
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Mode 3: Gemini Live (Astra Cloud) Full-Duplex Audio + Video
+    // -------------------------------------------------------------------------
+
+    private suspend fun startGeminiLive() = liveLifecycleMutex.withLock {
+        startGeminiLiveUnlocked()
+    }
+
+    private suspend fun startGeminiLiveUnlocked() {
+        if (geminiLiveJob?.isActive == true) return
+        cancelFallbackJob()
+        stopLiveVisionUnlocked()
+        stopVoiceTranslateUnlocked()
+        // Never allow Android TTS to talk over Gemini LiveAudioPlayout.
+        speechOut.stop()
+
+        val settings = container.settingsStore.current
+        if (!checkXrGuardrailBeforeStart(settings)) return
+
+        val apiKey = container.settingsStore.loadGeminiLiveApiKey().orEmpty().trim()
+        if (apiKey.isEmpty()) {
+            val msg = getString(R.string.spoken_gemini_live_no_api_key)
+            container.earconPlayer.play(Earcon.ALERT)
+            speechOut.cueError(settings.hapticFeedback)
+            container.stateHolder.recordAnnouncement(msg, AnalysisSource.SYSTEM, addToHistory = false)
+            speechOut.speak(visorFlow.value, msg, settings)
+            return
+        }
+
+        val visor = visorFlow.value
+        if (visor == null) {
+            val msg = getString(R.string.spoken_visor_missing)
+            container.earconPlayer.play(Earcon.ALERT)
+            speechOut.cueError(settings.hapticFeedback)
+            container.stateHolder.recordAnnouncement(msg, AnalysisSource.SYSTEM, addToHistory = false)
+            speechOut.speak(null, msg, settings)
+            return
+        }
+
+        if (Scope.CAMERA !in container.stateHolder.current.grantedScopes) {
+            val freshScopes = runCatching { visor.scopes() }.getOrDefault(emptySet())
+            container.stateHolder.update { it.copy(grantedScopes = freshScopes) }
+            if (Scope.CAMERA !in freshScopes) {
+                val msg = getString(R.string.spoken_scope_camera_missing)
+                container.earconPlayer.play(Earcon.ALERT)
+                speechOut.cueError(settings.hapticFeedback)
+                container.stateHolder.recordAnnouncement(msg, AnalysisSource.SYSTEM, addToHistory = false)
+                speechOut.speak(visor, msg, settings)
+                return
+            }
+        }
+
+        container.earconPlayer.play(Earcon.LIVE_START)
+        speechOut.cueLiveStarted(settings.hapticFeedback)
+        geminiStoppedByUser.set(false)
+        geminiFrameEncodingInFlight.set(false)
+        lastGeminiVideoEncodeMs.set(0L)
+
+        container.stateHolder.update {
+            it.copy(
+                activeOperation = ActiveOperation.GEMINI_LIVE_RUNNING,
+                geminiLiveState = GeminiLiveState.Connecting,
+                geminiLiveTranscript = null,
+                geminiLiveStats = GeminiLiveStats(),
+                livePausedReason = null,
+            )
+        }
+
+        val job = serviceScope.launch(Dispatchers.Default, start = CoroutineStart.LAZY) {
+            runGeminiLiveSession(visor, apiKey, settings)
+        }
+        geminiLiveJob = job
+        job.start()
+    }
+
+    private suspend fun stopGeminiLive(announce: Boolean) = liveLifecycleMutex.withLock {
+        stopGeminiLiveUnlockedWithAnnouncement(announce)
+    }
+
+    private suspend fun stopGeminiLiveUnlockedWithAnnouncement(announce: Boolean) {
+        val wasRunning = container.stateHolder.current.isGeminiLiveActive || geminiLiveJob?.isActive == true
+        cancelFallbackJob()
+        stopGeminiLiveUnlocked(resetState = true)
+        if (wasRunning && announce) {
+            val settings = container.settingsStore.current
+            container.earconPlayer.play(Earcon.LIVE_STOP)
+            speechOut.cueLiveStopped(settings.hapticFeedback)
+            val msg = getString(R.string.spoken_gemini_live_stopped)
+            container.stateHolder.recordAnnouncement(msg, AnalysisSource.SYSTEM, addToHistory = false)
+            speechOut.speak(visorFlow.value, msg, settings)
+        }
+    }
+
+    private suspend fun stopGeminiLiveUnlocked(resetState: Boolean) {
+        geminiStoppedByUser.set(true)
+        activeGeminiClient.getAndSet(null)?.close()
+        val previous = geminiLiveJob
+        geminiLiveJob = null
+        previous?.cancelAndJoin()
+        geminiFrameEncodingInFlight.set(false)
+        if (resetState) {
+            container.stateHolder.update {
+                it.copy(
+                    geminiLiveState = GeminiLiveState.Idle,
+                    activeOperation = if (captureInFlight.get()) it.activeOperation else ActiveOperation.IDLE,
+                )
+            }
+        }
+    }
+
+    private suspend fun runGeminiLiveSession(
+        visor: Visor,
+        apiKey: String,
+        settings: AppSettings,
+    ) {
+        val myJob = currentCoroutineContext()[Job]
+        val systemLang = if (VisionPrompts.isFrenchLocale()) "French" else "English"
+        val liveConfig = GeminiLiveConfig(
+            apiKey = apiKey,
+            model = settings.geminiLiveModel,
+            voice = settings.geminiLiveVoice,
+            persona = settings.geminiLivePersona,
+            targetLanguageName = settings.targetLanguage.englishName,
+            enableVision = settings.geminiLiveEnableVision,
+            enableGoogleSearch = settings.geminiLiveGoogleSearch,
+            bargeInEnabled = settings.geminiLiveBargeIn,
+            systemLanguageName = systemLang,
+        )
+
+        val fallbackRequested = AtomicBoolean(false)
+        val backendTag = "Gemini Live (${liveConfig.model})"
+
+        val client = GeminiLiveClient(
+            config = liveConfig,
+            onToolCall = { name, argsJson ->
+                if (name == GeminiLiveClient.TOOL_VISION_RECALL_MEMORY) {
+                    val parsedArgs = runCatching { JSONObject(argsJson) }.getOrNull()
+                    val query = parsedArgs?.optString("query").orEmpty().trim().take(512)
+                    val limit = (parsedArgs?.optInt("limit", VisualMemoryStore.DEFAULT_SEARCH_LIMIT)
+                        ?: VisualMemoryStore.DEFAULT_SEARCH_LIMIT).coerceIn(1, 10)
+                    val context = container.visualMemoryStore.formatContextForRecall(
+                        query = query,
+                        maxEntries = limit,
+                        languageTag = Locale.getDefault().language,
+                    )
+                    if (context.isBlank()) {
+                        "No recent visual observations are stored in memory yet." to false
+                    } else {
+                        context to false
+                    }
+                } else {
+                    "Unsupported tool: $name" to true
+                }
+            },
+            onTurnFinished = { transcript ->
+                val summary = transcript.assistantText.ifBlank { transcript.userText }
+                if (summary.isNotBlank()) {
+                    container.visualMemoryStore.record(
+                        description = summary,
+                        mode = "GEMINI_LIVE",
+                        backendLabel = backendTag,
+                    )
+                    container.stateHolder.recordAnnouncement(
+                        text = summary,
+                        source = AnalysisSource.GEMINI_LIVE,
+                        backendLabel = backendTag,
+                    )
+                }
+            },
+            onBargeIn = {
+                serviceScope.launch(Dispatchers.IO) {
+                    container.earconPlayer.play(Earcon.BARGE_IN)
+                }
+            },
+            onSessionFallbackNeeded = { reason ->
+                if (!geminiStoppedByUser.get() && fallbackRequested.compareAndSet(false, true)) {
+                    Log.w(TAG, "Gemini Live fallback requested: $reason")
+                    fallbackJob = serviceScope.launch {
+                        triggerGeminiLiveFallbackToAstraLocal()
+                    }
+                }
+            },
+        )
+        activeGeminiClient.set(client)
+
+        val cameraConfig = LiveConfig {
+            quality = LiveQuality.LOW
+            frameRate = 7
+            audio = true
+        }
+
+        try {
+            coroutineScope {
+                val sessionScope = this
+
+                // Mirror Gemini Live state, live transcripts, and telemetry into VisionRuntimeState.
+                // Cancelled explicitly in finally so a clean visor.camera.live() EOF never hangs coroutineScope.
+                val mirrorJobs = listOf(
+                    launch {
+                        client.state.collect { state ->
+                            container.stateHolder.update { it.copy(geminiLiveState = state) }
+                        }
+                    },
+                    launch {
+                        client.currentTranscript.collect { transcript ->
+                            container.stateHolder.update { it.copy(geminiLiveTranscript = transcript) }
+                        }
+                    },
+                    launch {
+                        client.stats.collect { stats ->
+                            container.stateHolder.update { it.copy(geminiLiveStats = stats) }
+                        }
+                    },
+                )
+
+                try {
+                    client.start()
+
+                    LiveVideoDecoder { image, _ ->
+                        if (!liveConfig.enableVision) return@LiveVideoDecoder
+                        val now = SystemClock.elapsedRealtime()
+                        if (now - lastGeminiVideoEncodeMs.get() < GEMINI_VIDEO_ENCODE_INTERVAL_MS) return@LiveVideoDecoder
+                        if (!geminiFrameEncodingInFlight.compareAndSet(false, true)) return@LiveVideoDecoder
+
+                        val extracted = try {
+                            YuvFrameConverter.extractFrame(image)
+                        } catch (_: Exception) {
+                            null
+                        }
+                        if (extracted == null) {
+                            geminiFrameEncodingInFlight.set(false)
+                            return@LiveVideoDecoder
+                        }
+                        lastGeminiVideoEncodeMs.set(now)
+                        // Encode JPEG off the live decoder thread so glasses audio decoding stays glitch-free.
+                        sessionScope.launch(Dispatchers.Default) {
+                            try {
+                                val jpeg = YuvFrameConverter.toJpeg(
+                                    frame = extracted,
+                                    maxDimension = GEMINI_VIDEO_MAX_DIM,
+                                    quality = GEMINI_VIDEO_JPEG_QUALITY,
+                                )
+                                client.updateLatestVideoFrame(jpeg)
+                            } finally {
+                                geminiFrameEncodingInFlight.set(false)
+                            }
+                        }
+                    }.use { videoDecoder ->
+                        LiveAudioDecoder { samples, sampleRate, channels, _ ->
+                            client.pushGlassesAudio(samples, sampleRate, channels)
+                        }.use { audioDecoder ->
+                            visor.camera.live(cameraConfig)
+                                .flowOn(Dispatchers.Default)
+                                .collect { sample ->
+                                    videoDecoder.decode(sample)
+                                    audioDecoder.decode(sample)
+                                }
+                        }
+                    }
+                } finally {
+                    mirrorJobs.forEach { it.cancel() }
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: KitException) {
+            if (!geminiStoppedByUser.get() && !fallbackRequested.get()) {
+                val reason = localizedLiveFailureReason(e)
+                val msg = getString(R.string.spoken_live_ended_reason, reason)
+                container.earconPlayer.play(Earcon.ALERT)
+                speechOut.cueError(container.settingsStore.current.hapticFeedback)
+                container.stateHolder.recordAnnouncement(msg, AnalysisSource.SYSTEM, addToHistory = false)
+                speechOut.speak(visorFlow.value, msg, container.settingsStore.current)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Gemini Live session ended: ${e.javaClass.simpleName}")
+            if (!geminiStoppedByUser.get() && fallbackRequested.compareAndSet(false, true)) {
+                fallbackJob = serviceScope.launch { triggerGeminiLiveFallbackToAstraLocal() }
+            }
+        } finally {
+            activeGeminiClient.compareAndSet(client, null)
+            runCatching { client.close() }
+            if (geminiLiveJob === myJob) {
+                geminiLiveJob = null
+                geminiFrameEncodingInFlight.set(false)
+                if (!fallbackRequested.get()) {
+                    container.stateHolder.update {
+                        it.copy(
+                            geminiLiveState = if (it.geminiLiveState is GeminiLiveState.Error) it.geminiLiveState else GeminiLiveState.Idle,
+                            activeOperation = when {
+                                captureInFlight.get() -> it.activeOperation
+                                it.isLiveRunning -> ActiveOperation.LIVE_RUNNING
+                                else -> ActiveOperation.IDLE
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun triggerGeminiLiveFallbackToAstraLocal() = liveLifecycleMutex.withLock {
+        val currentFallback = currentCoroutineContext()[Job]
+        try {
+            if (geminiStoppedByUser.get()) return@withLock
+            stopGeminiLiveUnlocked(resetState = true)
+            val settings = container.settingsStore.current
+            container.earconPlayer.play(Earcon.ALERT)
+            speechOut.cueError(settings.hapticFeedback)
+
+            val fallbackMode = pickLocalFallbackMode()
+            val msg = if (fallbackMode == LiveAnalysisMode.HYBRID_VLM) {
+                getString(R.string.spoken_gemini_live_fallback_hybrid)
+            } else {
+                getString(R.string.spoken_gemini_live_fallback_ocr)
+            }
+            container.stateHolder.recordAnnouncement(msg, AnalysisSource.SYSTEM, addToHistory = false)
+            speechOut.speak(visorFlow.value, msg, settings)
+
+            startLiveVisionUnlocked(announceStart = false, overrideMode = fallbackMode)
+        } finally {
+            if (fallbackJob === currentFallback) {
+                fallbackJob = null
+            }
+        }
+    }
+
+    private fun pickLocalFallbackMode(): LiveAnalysisMode {
+        val aiCoreReady = container.aiCoreEngine.state.value is AiCoreState.Ready &&
+            !container.hybridRouter.isScreenLocked.value
+        val liteRtVisionReady = (container.liteRtLmEngine.state.value as? LiteRtState.Ready)?.supportsVision == true
+        return if (aiCoreReady || liteRtVisionReady) {
+            LiveAnalysisMode.HYBRID_VLM
+        } else {
+            LiveAnalysisMode.OCR
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Mode 4: Offline Voice Live Translate (Scope.MICROPHONE -> voice.transcripts)
+    // -------------------------------------------------------------------------
+
+    private suspend fun startVoiceLiveTranslate(announceStart: Boolean = true) = liveLifecycleMutex.withLock {
+        startVoiceLiveTranslateUnlocked(announceStart = announceStart)
+    }
+
+    private suspend fun startVoiceLiveTranslateUnlocked(announceStart: Boolean = true) {
+        if (voiceTranslateJob?.isActive == true) return
+        stopGeminiLiveUnlocked(resetState = true)
+
+        val settings = container.settingsStore.current
+        if (!checkXrGuardrailBeforeStart(settings)) return
+
+        val visor = visorFlow.value
+        if (visor == null) {
+            val msg = getString(R.string.spoken_visor_missing)
+            container.earconPlayer.play(Earcon.ALERT)
+            container.stateHolder.recordAnnouncement(msg, AnalysisSource.SYSTEM, addToHistory = false)
+            speechOut.speak(null, msg, settings)
+            return
+        }
+
+        if (Scope.MICROPHONE !in container.stateHolder.current.grantedScopes) {
+            val msg = getString(R.string.spoken_scope_microphone_missing)
+            container.earconPlayer.play(Earcon.ALERT)
+            speechOut.cueError(settings.hapticFeedback)
+            container.stateHolder.recordAnnouncement(msg, AnalysisSource.SYSTEM, addToHistory = false)
+            speechOut.speak(visor, msg, settings)
+            return
+        }
+
+        container.earconPlayer.play(Earcon.TRANSLATE)
+        container.stateHolder.update {
+            it.copy(
+                voiceTranslateActive = true,
+                livePausedReason = null,
+            )
+        }
+
+        if (announceStart) {
+            val msg = getString(R.string.spoken_voice_translate_started, settings.targetLanguage.nativeName)
+            container.stateHolder.recordAnnouncement(msg, AnalysisSource.SYSTEM, addToHistory = false)
+            serviceScope.launch { speechOut.speak(visor, msg, container.settingsStore.current) }
+        }
+
+        val job = serviceScope.launch(Dispatchers.Default, start = CoroutineStart.LAZY) {
+            runVoiceLiveTranslate(visor)
+        }
+        voiceTranslateJob = job
+        job.start()
+    }
+
+    private suspend fun runVoiceLiveTranslate(visor: Visor) {
+        val myJob = currentCoroutineContext()[Job]
+        try {
+            visor.voice.transcripts()
+                .catch { e ->
+                    Log.w(TAG, "voice.transcripts ended: ${(e as? KitException)?.code ?: e.javaClass.simpleName}")
+                    val msg = getString(R.string.spoken_voice_translate_ended)
+                    container.earconPlayer.play(Earcon.ALERT)
+                    container.stateHolder.recordAnnouncement(msg, AnalysisSource.SYSTEM, addToHistory = false)
+                    speechOut.speak(visorFlow.value, msg, container.settingsStore.current)
+                }
+                .collect { transcript ->
+                    if (transcript.partial || transcript.text.isBlank()) return@collect
+                    val target = container.settingsStore.current.targetLanguage
+                    container.earconPlayer.play(Earcon.TRANSLATE)
+                    val sentenceFlow = container.liveTranslator.translateSpoken(
+                        utterance = transcript.text,
+                        target = target,
+                        hybridRouter = container.hybridRouter,
+                    )
+                    val spoken = try {
+                        speechOut.speakStreaming(
+                            visor = visor,
+                            sentences = sentenceFlow,
+                            settings = container.settingsStore.current,
+                            flushFirst = true,
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Voice translate failed: ${e.javaClass.simpleName}")
+                        ""
+                    }
+                    if (spoken.isNotBlank()) {
+                        val backend = container.hybridRouter.lastStats.value?.backendLabel ?: "Hybrid AI"
+                        container.stateHolder.recordAnnouncement(
+                            text = spoken,
+                            source = AnalysisSource.TRANSLATE_VOICE,
+                            backendLabel = backend,
+                        )
+                    }
+                }
+        } finally {
+            if (voiceTranslateJob === myJob) {
+                voiceTranslateJob = null
+                container.stateHolder.update { it.copy(voiceTranslateActive = false) }
+            }
+        }
+    }
+
+    private suspend fun stopVoiceLiveTranslate(announce: Boolean) = liveLifecycleMutex.withLock {
+        stopVoiceLiveTranslateUnlockedWithAnnouncement(announce)
+    }
+
+    private suspend fun stopVoiceLiveTranslateUnlockedWithAnnouncement(announce: Boolean) {
+        val wasActive = container.stateHolder.current.voiceTranslateActive || voiceTranslateJob?.isActive == true
+        stopVoiceTranslateUnlocked()
+        if (wasActive && announce) {
+            val settings = container.settingsStore.current
+            container.earconPlayer.play(Earcon.LIVE_STOP)
+            val msg = getString(R.string.spoken_voice_translate_stopped)
+            container.stateHolder.recordAnnouncement(msg, AnalysisSource.SYSTEM, addToHistory = false)
+            speechOut.speak(visorFlow.value, msg, settings)
+        }
+    }
+
+    private suspend fun stopVoiceTranslateUnlocked() {
+        val previous = voiceTranslateJob
+        voiceTranslateJob = null
+        previous?.cancelAndJoin()
+        container.stateHolder.update { it.copy(voiceTranslateActive = false) }
+    }
+
+    private fun restoreIdleOrLiveOperation() {
+        container.stateHolder.update {
+            it.copy(
+                activeOperation = when {
+                    it.isGeminiLiveActive -> ActiveOperation.GEMINI_LIVE_RUNNING
+                    it.isLiveRunning -> ActiveOperation.LIVE_RUNNING
+                    else -> ActiveOperation.IDLE
+                },
+            )
         }
     }
 
@@ -1070,8 +2170,12 @@ class AiVisionService : Service() {
             else -> getString(R.string.litert_status_idle)
         }
 
+        val anyLiveActive = ui.isLiveRunning || ui.isGeminiLiveActive || ui.voiceTranslateActive
+
         val title = when {
             ui.isBusyCapture -> getString(R.string.notif_title_busy)
+            ui.isGeminiLiveActive -> getString(R.string.notif_title_gemini_live)
+            ui.voiceTranslateActive -> getString(R.string.notif_title_voice_translate)
             ui.isLiveRunning -> getString(R.string.notif_title_live)
             else -> getString(R.string.notif_title_idle)
         }
@@ -1083,8 +2187,12 @@ class AiVisionService : Service() {
         }
 
         val body = when {
+            ui.isGeminiLiveActive -> getString(R.string.notif_body_gemini_live, settings.geminiLiveModel)
+            ui.voiceTranslateActive -> getString(R.string.notif_body_voice_translate, settings.targetLanguage.nativeName)
             ui.isLiveRunning && settings.liveMode == LiveAnalysisMode.OCR ->
                 getString(R.string.notif_body_live_ocr, serverSummary)
+            ui.isLiveRunning && settings.liveMode == LiveAnalysisMode.LIVE_TRANSLATE_CAMERA ->
+                getString(R.string.notif_body_live_translate, settings.targetLanguage.nativeName)
             ui.isLiveRunning ->
                 getString(R.string.notif_body_live_vlm, serverSummary)
             serverState is ServerState.Running ->
@@ -1102,11 +2210,11 @@ class AiVisionService : Service() {
         val describePending = servicePendingIntent(1, ACTION_DESCRIBE_SCENE)
         val livePending = servicePendingIntent(
             2,
-            if (ui.isLiveRunning) ACTION_STOP_LIVE else ACTION_START_LIVE,
+            if (anyLiveActive) ACTION_STOP_LIVE else ACTION_START_LIVE,
         )
         val stopPending = servicePendingIntent(3, ACTION_STOP_SERVICE)
 
-        val liveLabel = if (ui.isLiveRunning) {
+        val liveLabel = if (anyLiveActive) {
             getString(R.string.notif_action_live_stop)
         } else {
             getString(R.string.notif_action_live_start)
@@ -1142,6 +2250,8 @@ class AiVisionService : Service() {
         val serverState: ServerState,
         val liteRtState: LiteRtState,
         val isLiveRunning: Boolean,
+        val isGeminiLiveActive: Boolean,
+        val voiceTranslateActive: Boolean,
         val isBusyCapture: Boolean,
         val liveMode: LiveAnalysisMode,
     )
@@ -1154,7 +2264,15 @@ class AiVisionService : Service() {
         private const val NOTIFICATION_ID = 8765
 
         private const val HD_OCR_MAX_DIM = 1600
+        private const val GEMINI_VIDEO_MAX_DIM = 640
+        private const val GEMINI_VIDEO_JPEG_QUALITY = 75
+        private const val GEMINI_VIDEO_ENCODE_INTERVAL_MS = 950L
+
+        private const val MOTION_RATE_HZ = 10
+        private const val CRITICAL_BATTERY_PERCENT = 10
+
         private const val VOICE_AI_TIMEOUT_MS = 17_000L
+        private const val ASSISTANT_TOOL_TIMEOUT_MS = 13_500L
         private const val VOICE_COLD_CONNECT_TIMEOUT_MS = 6_000L
 
         private const val GESTURE_DEBOUNCE_MS = 1_200L
@@ -1172,9 +2290,18 @@ class AiVisionService : Service() {
         const val ACTION_DISCONNECT_VDK = "com.visorapps.aivision.action.DISCONNECT_VDK"
         const val ACTION_DESCRIBE_SCENE = "com.visorapps.aivision.action.DESCRIBE_SCENE"
         const val ACTION_READ_TEXT = "com.visorapps.aivision.action.READ_TEXT"
+        const val ACTION_TRANSLATE_PHOTO = "com.visorapps.aivision.action.TRANSLATE_PHOTO"
         const val ACTION_START_LIVE = "com.visorapps.aivision.action.START_LIVE"
         const val ACTION_STOP_LIVE = "com.visorapps.aivision.action.STOP_LIVE"
         const val ACTION_TOGGLE_LIVE = "com.visorapps.aivision.action.TOGGLE_LIVE"
+        const val ACTION_START_GEMINI_LIVE = "com.visorapps.aivision.action.START_GEMINI_LIVE"
+        const val ACTION_STOP_GEMINI_LIVE = "com.visorapps.aivision.action.STOP_GEMINI_LIVE"
+        const val ACTION_TOGGLE_GEMINI_LIVE = "com.visorapps.aivision.action.TOGGLE_GEMINI_LIVE"
+        const val ACTION_START_VOICE_TRANSLATE = "com.visorapps.aivision.action.START_VOICE_TRANSLATE"
+        const val ACTION_STOP_VOICE_TRANSLATE = "com.visorapps.aivision.action.STOP_VOICE_TRANSLATE"
+        const val ACTION_TOGGLE_VOICE_TRANSLATE = "com.visorapps.aivision.action.TOGGLE_VOICE_TRANSLATE"
+        const val ACTION_RECALL_MEMORY = "com.visorapps.aivision.action.RECALL_MEMORY"
+        const val ACTION_CLEAR_MEMORY = "com.visorapps.aivision.action.CLEAR_MEMORY"
         const val ACTION_TAKE_LIVE_PHOTO = "com.visorapps.aivision.action.TAKE_LIVE_PHOTO"
         const val ACTION_REPEAT_LAST = "com.visorapps.aivision.action.REPEAT_LAST"
         const val ACTION_REFRESH_SCOPES = "com.visorapps.aivision.action.REFRESH_SCOPES"
@@ -1183,6 +2310,7 @@ class AiVisionService : Service() {
 
         const val EXTRA_PHOTO_MODE = "extra_photo_mode"
         const val EXTRA_TEXT = "extra_text"
+        const val EXTRA_QUERY = "extra_query"
 
         fun start(context: Context, action: String = ACTION_START, configure: (Intent) -> Unit = {}) {
             val intent = Intent(context.applicationContext, AiVisionService::class.java)
