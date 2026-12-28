@@ -15,6 +15,11 @@ import com.visorapps.aivision.server.OpenAiLocalServer
 import com.visorapps.aivision.vision.ExternalVlmClient
 import com.visorapps.aivision.vision.OnDeviceOcrEngine
 import com.visorapps.aivision.vision.VisionAnalyzer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 /**
  * Application-scoped dependency container ensuring AI engines, HybridRouter, ModelManager,
@@ -23,6 +28,7 @@ import com.visorapps.aivision.vision.VisionAnalyzer
  */
 class AppContainer(context: Context) : AutoCloseable {
     private val appContext = context.applicationContext
+    private val containerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     val secretStore: SecretStore = SecretStore(appContext)
     val settingsStore: AppSettingsStore = AppSettingsStore(appContext, secretStore)
@@ -58,7 +64,14 @@ class AppContainer(context: Context) : AutoCloseable {
         liveTranslator = liveTranslator,
     )
 
+    fun stopOpenAiServerAsync() {
+        containerScope.launch {
+            runCatching { openAiLocalServer.stop() }
+        }
+    }
+
     override fun close() {
+        containerScope.cancel()
         openAiLocalServer.close()
         modelManager.close()
         earconPlayer.close()

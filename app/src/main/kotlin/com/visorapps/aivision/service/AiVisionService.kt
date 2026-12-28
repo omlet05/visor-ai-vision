@@ -121,6 +121,14 @@ class AiVisionService : Service() {
     private var connectionJob: Job? = null
     private var streamSupervisorJob: Job? = null
     @Volatile
+    private var bootstrapJob: Job? = null
+    @Volatile
+    private var notificationObserverJob: Job? = null
+    @Volatile
+    private var earconSettingsJob: Job? = null
+    @Volatile
+    private var memoryObserverJob: Job? = null
+    @Volatile
     private var liveJob: Job? = null
     @Volatile
     private var geminiLiveJob: Job? = null
@@ -129,6 +137,8 @@ class AiVisionService : Service() {
     @Volatile
     private var fallbackJob: Job? = null
     private var receiverRegistered = false
+    private val initialized = AtomicBoolean(false)
+    private val stopping = AtomicBoolean(false)
 
     private val activeGeminiClient = AtomicReference<GeminiLiveClient?>(null)
 
@@ -152,26 +162,31 @@ class AiVisionService : Service() {
         super.onCreate()
         container = (application as AiVisionApp).container
         speechOut = SpeechOut(this)
-
         createNotificationChannel()
-        registerScreenReceiver()
-        promoteToForeground()
+    }
 
+    private fun ensureServiceStarted() {
+        if (stopping.get() || !initialized.compareAndSet(false, true)) return
+
+        registerScreenReceiver()
         container.stateHolder.update { it.copy(isServiceRunning = true) }
 
         // Preload earcons off the main thread and keep enable state synced with settings.
         serviceScope.launch(Dispatchers.IO) {
+            if (stopping.get()) return@launch
             container.earconPlayer.isEnabled = container.settingsStore.current.earconsEnabled
             container.earconPlayer.preloadAll()
         }
-        serviceScope.launch {
+        earconSettingsJob?.cancel()
+        earconSettingsJob = serviceScope.launch {
             container.settingsStore.settings.collect { settings ->
                 container.earconPlayer.isEnabled = settings.earconsEnabled
             }
         }
 
         // Mirror VisualMemoryStore entries reactively into VisionRuntimeState.
-        serviceScope.launch {
+        memoryObserverJob?.cancel()
+        memoryObserverJob = serviceScope.launch {
             container.visualMemoryStore.entries.collect { entries ->
                 container.stateHolder.update {
                     it.copy(
@@ -183,7 +198,8 @@ class AiVisionService : Service() {
         }
 
         // Keep the single persistent notification synchronized with server, model, and live states.
-        serviceScope.launch {
+        notificationObserverJob?.cancel()
+        notificationObserverJob = serviceScope.launch {
             combine(
                 container.openAiLocalServer.state,
                 container.liteRtLmEngine.state,
@@ -201,7 +217,11 @@ class AiVisionService : Service() {
                 )
             }
                 .distinctUntilChanged()
-                .collect { updateNotification() }
+                .collect {
+                    if (!stopping.get()) {
+                        updateNotification()
+                    }
+                }
         }
 
         bootstrapLocalAiEngines()
@@ -212,19 +232,49 @@ class AiVisionService : Service() {
         }
     }
 
+    private fun stopServiceCleanly(startId: Int? = null) {
+        stopping.set(true)
+        initialized.set(false)
+        bootstrapJob?.cancel()
+        bootstrapJob = null
+        notificationObserverJob?.cancel()
+        notificationObserverJob = null
+        earconSettingsJob?.cancel()
+        earconSettingsJob = null
+        memoryObserverJob?.cancel()
+        memoryObserverJob = null
+        unregisterScreenReceiver()
+        runCatching { stopAllLiveModesImmediate() }
+        runCatching { disconnectVisorInternal() }
+        container.stopOpenAiServerAsync()
+        runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
+        runCatching { getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID) }
+        container.stateHolder.update {
+            it.copy(
+                isServiceRunning = false,
+                isLiveRunning = false,
+                voiceTranslateActive = false,
+                geminiLiveState = GeminiLiveState.Idle,
+                activeOperation = ActiveOperation.IDLE,
+                visorConnection = VisorConnectionState.DISCONNECTED,
+            )
+        }
+        if (startId != null) {
+            stopSelf(startId)
+        } else {
+            stopSelf()
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP_SERVICE) {
-            serviceScope.launch(Dispatchers.IO) {
-                stopAllLiveModesSuspend()
-                disconnectVisorInternal()
-                container.openAiLocalServer.stop()
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
-            }
+            stopServiceCleanly(startId)
             return START_NOT_STICKY
         }
 
+        stopping.set(false)
         promoteToForeground()
+        ensureServiceStarted()
 
         when (intent?.action) {
             ACTION_START, null -> {
@@ -367,13 +417,25 @@ class AiVisionService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        stopping.set(true)
+        initialized.set(false)
+        bootstrapJob?.cancel()
+        bootstrapJob = null
+        notificationObserverJob?.cancel()
+        notificationObserverJob = null
+        earconSettingsJob?.cancel()
+        earconSettingsJob = null
+        memoryObserverJob?.cancel()
+        memoryObserverJob = null
         unregisterScreenReceiver()
-        stopAllLiveModesImmediate()
-        disconnectVisorInternal()
-        container.earconPlayer.releaseTracks()
-        container.openAiLocalServer.close()
-        speechOut.close()
+        runCatching { stopAllLiveModesImmediate() }
+        runCatching { disconnectVisorInternal() }
+        runCatching { container.earconPlayer.releaseTracks() }
+        container.stopOpenAiServerAsync()
+        runCatching { speechOut.close() }
         serviceScope.cancel()
+        runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
+        runCatching { getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID) }
         container.stateHolder.update {
             it.copy(
                 isServiceRunning = false,
@@ -392,17 +454,24 @@ class AiVisionService : Service() {
     // -------------------------------------------------------------------------
 
     private fun bootstrapLocalAiEngines() {
-        serviceScope.launch {
-            if (!container.openAiLocalServer.isRunning) {
-                container.openAiLocalServer.start(container.settingsStore.current.serverPort)
+        if (stopping.get()) return
+        if (bootstrapJob?.isActive == true) return
+        bootstrapJob = serviceScope.launch {
+            if (stopping.get()) return@launch
+            launch {
+                if (!stopping.get() && !container.openAiLocalServer.isRunning) {
+                    container.openAiLocalServer.start(container.settingsStore.current.serverPort)
+                }
             }
-        }
-        serviceScope.launch {
-            container.hybridRouter.refreshScreenState()
-            container.aiCoreEngine.checkStatus()
-        }
-        serviceScope.launch {
-            container.modelManager.autoLoadSavedModel()
+            launch {
+                if (stopping.get()) return@launch
+                container.hybridRouter.refreshScreenState()
+                container.aiCoreEngine.checkStatus()
+            }
+            launch {
+                if (stopping.get()) return@launch
+                container.modelManager.autoLoadSavedModel()
+            }
         }
     }
 
@@ -2154,6 +2223,7 @@ class AiVisionService : Service() {
     }
 
     private fun updateNotification() {
+        if (stopping.get() || !initialized.get()) return
         val manager = getSystemService(NotificationManager::class.java) ?: return
         manager.notify(NOTIFICATION_ID, buildNotification())
     }
@@ -2197,7 +2267,9 @@ class AiVisionService : Service() {
                 getString(R.string.notif_body_live_vlm, serverSummary)
             serverState is ServerState.Running ->
                 getString(R.string.notif_body_running, serverState.baseUrl, modelLabel)
-            else -> getString(R.string.notif_body_starting)
+            serverState is ServerState.Starting ->
+                getString(R.string.notif_body_starting)
+            else -> serverSummary
         }
 
         val openPending = PendingIntent.getActivity(
@@ -2207,12 +2279,13 @@ class AiVisionService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
-        val describePending = servicePendingIntent(1, ACTION_DESCRIBE_SCENE)
+        val describePending = servicePendingIntent(1, ACTION_DESCRIBE_SCENE, foreground = true)
         val livePending = servicePendingIntent(
             2,
             if (anyLiveActive) ACTION_STOP_LIVE else ACTION_START_LIVE,
+            foreground = !anyLiveActive,
         )
-        val stopPending = servicePendingIntent(3, ACTION_STOP_SERVICE)
+        val stopPending = servicePendingIntent(3, ACTION_STOP_SERVICE, foreground = false)
 
         val liveLabel = if (anyLiveActive) {
             getString(R.string.notif_action_live_stop)
@@ -2236,14 +2309,18 @@ class AiVisionService : Service() {
             .build()
     }
 
-    private fun servicePendingIntent(requestCode: Int, action: String): PendingIntent {
+    private fun servicePendingIntent(
+        requestCode: Int,
+        action: String,
+        foreground: Boolean = false,
+    ): PendingIntent {
         val intent = Intent(this, AiVisionService::class.java).setAction(action)
-        return PendingIntent.getService(
-            this,
-            requestCode,
-            intent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
+        val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        return if (foreground) {
+            PendingIntent.getForegroundService(this, requestCode, intent, flags)
+        } else {
+            PendingIntent.getService(this, requestCode, intent, flags)
+        }
     }
 
     private data class NotificationSnapshot(
@@ -2320,9 +2397,12 @@ class AiVisionService : Service() {
         }
 
         fun stop(context: Context) {
-            val intent = Intent(context.applicationContext, AiVisionService::class.java)
-                .setAction(ACTION_STOP_SERVICE)
-            context.applicationContext.startService(intent)
+            val appCtx = context.applicationContext
+            runCatching {
+                appCtx.getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
+            }
+            val intent = Intent(appCtx, AiVisionService::class.java)
+            appCtx.stopService(intent)
         }
     }
 }
