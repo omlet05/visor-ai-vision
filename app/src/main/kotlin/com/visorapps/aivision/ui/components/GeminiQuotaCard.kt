@@ -5,6 +5,7 @@ import android.content.Intent
 import androidx.core.net.toUri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -22,6 +23,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
@@ -35,6 +38,11 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,6 +50,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -53,11 +63,11 @@ import com.visorapps.aivision.domain.AppSettings
 import com.visorapps.aivision.live.GeminiQuotaSnapshot
 import com.visorapps.aivision.live.GeminiQuotaStore
 import com.visorapps.aivision.ui.GeminiProbeState
+import com.visorapps.aivision.ui.theme.AccessibleCard
 import com.visorapps.aivision.ui.theme.AccessibleSwitchRow
 import com.visorapps.aivision.ui.theme.AiVisionColors
 import com.visorapps.aivision.ui.theme.ChoiceChipRow
 import com.visorapps.aivision.ui.theme.MiniTag
-import com.visorapps.aivision.ui.theme.SectionCard
 import com.visorapps.aivision.ui.theme.StatusPill
 import java.time.Instant
 import java.time.ZoneId
@@ -77,6 +87,13 @@ fun GeminiQuotaCard(
     onDismissQuotaError: () -> Unit,
 ) {
     val context = LocalContext.current
+    var expanded by rememberSaveable { mutableStateOf(quota.lastQuotaErrorAtMs != null) }
+    LaunchedEffect(quota.lastQuotaErrorAtMs) {
+        if (quota.lastQuotaErrorAtMs != null) {
+            expanded = true
+        }
+    }
+
     val progress = quota.dailyBudgetProgress
     val (pillLabel, pillColor) = when {
         quota.lastQuotaErrorAtMs != null ->
@@ -88,12 +105,70 @@ fun GeminiQuotaCard(
         else ->
             stringResource(R.string.gemini_quota_status_ok) to AiVisionColors.AccentGreen
     }
+    val expandStateDesc = stringResource(if (expanded) R.string.state_expanded else R.string.state_collapsed)
+    val sessionsSummary = pluralStringResource(
+        R.plurals.gemini_quota_sessions,
+        quota.todaySessions,
+        quota.todaySessions,
+    )
 
-    SectionCard(
-        title = stringResource(R.string.section_gemini_quota),
-        trailing = { StatusPill(label = pillLabel, dotColor = pillColor) },
+    AccessibleCard(
+        borderColor = if (quota.lastQuotaErrorAtMs != null || quota.isDailyBudgetExceeded) {
+            AiVisionColors.AccentDanger
+        } else {
+            AiVisionColors.Border
+        },
     ) {
-        if (quota.lastQuotaErrorAtMs != null) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .clickable(role = Role.Button) { expanded = !expanded }
+                .semantics { stateDescription = expandStateDesc },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.section_gemini_quota),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = AiVisionColors.TextPrimary,
+                    modifier = Modifier.semantics { heading() },
+                )
+                Text(
+                    text = stringResource(
+                        R.string.gemini_quota_collapsed_summary,
+                        GeminiQuotaStore.formatCompactTokens(quota.todayTotalTokens),
+                        sessionsSummary,
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = AiVisionColors.TextSecondary,
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                StatusPill(label = pillLabel, dotColor = pillColor)
+                Icon(
+                    imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                    contentDescription = null,
+                    tint = AiVisionColors.AccentCyan,
+                    modifier = Modifier.size(28.dp),
+                )
+            }
+        }
+
+        if (expanded) {
+            HorizontalDivider(color = AiVisionColors.Border)
+
+            if (quota.lastQuotaErrorAtMs != null) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -391,6 +466,7 @@ fun GeminiQuotaCard(
             style = MaterialTheme.typography.bodyMedium,
             color = AiVisionColors.TextSecondary,
         )
+        }
     }
 }
 

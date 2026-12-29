@@ -290,6 +290,7 @@ private fun AiVisionRootScreen(viewModel: MainViewModel) {
                     onGesturesToggle = viewModel::setGlassesGesturesEnabled,
                     onPhotoGestureChange = viewModel::setPhotoGesture,
                     onLiveGestureChange = viewModel::setLiveGesture,
+                    onHoldIntentActionChange = viewModel::setVisorHoldIntentAction,
                     onDefaultPhotoModeChange = viewModel::setDefaultPhotoMode,
                     onOcrVlmFallbackToggle = viewModel::setHdOcrVlmFallback,
                     onPhoneTtsFallbackToggle = viewModel::setPhoneTtsFallback,

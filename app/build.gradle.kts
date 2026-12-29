@@ -12,8 +12,8 @@ android {
         applicationId = "com.visorapps.aivision"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 7
-        versionName = "0.2.5"
+        versionCode = 8
+        versionName = "0.3.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

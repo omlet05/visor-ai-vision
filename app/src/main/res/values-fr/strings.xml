@@ -38,7 +38,7 @@
     </plurals>
     <string name="btn_grant_optional_scopes">Accorder les autorisations Astra optionnelles</string>
     <string name="btn_manage_scopes">Vérifier les autorisations Visor</string>
-    <string name="scopes_all_granted">Toutes les autorisations Visor sont accordées (Essentielles + Mouvement, Assistant, Micro)</string>
+    <string name="scopes_all_granted">Toutes les autorisations Visor sont accordées (Essentielles + Mouvement, Assistant, Micro, Paramètres, Écoute)</string>
     <string name="scopes_missing_detail">Autorisations manquantes : %1$s</string>
     <string name="scopes_optional_missing_detail">Vision essentielle prête · Autorisations Astra optionnelles manquantes : %1$s</string>
     <string name="scope_camera">Caméra</string>
@@ -49,6 +49,7 @@
     <string name="scope_assistant">Outils Assistant</string>
     <string name="scope_microphone">Microphone</string>
     <string name="scope_settings">Paramètres lunettes</string>
+    <string name="scope_listening">Écoute Assistant</string>
     <string name="btn_allow_notifications">Autoriser les notifications</string>
     <string name="notification_permission_hint">Activez les notifications pour maintenir le serveur IA local, les gestes et la vision en direct actifs en arrière-plan.</string>
 
@@ -226,7 +227,7 @@
     <string name="gemini_transcript_assistant">Astra : %1$s</string>
     <string name="section_gemini_live_config">Configuration Gemini Live (Astra Cloud)</string>
     <string name="gemini_key_configured_summary">Clé API enregistrée · %1$s · Voix : %2$s</string>
-    <string name="gemini_key_missing_summary">Aucune clé API Gemini configurée (toucher pour configurer)</string>
+    <string name="gemini_key_missing_summary">Optionnel (Visor 4.3 inclut aussi Live AI natif) · Toucher pour configurer</string>
     <string name="field_gemini_api_key">Clé API Gemini</string>
     <string name="field_gemini_api_key_placeholder">Collez votre clé API Google AI Studio</string>
     <string name="gemini_api_key_saved_badge">Clé API Gemini chiffrée dans Android Keystore</string>
@@ -252,6 +253,7 @@
 
     <!-- Onglet 1 : Quota, utilisation & vérification 2 étapes Gemini AI -->
     <string name="section_gemini_quota">Quota et utilisation Gemini AI</string>
+    <string name="gemini_quota_collapsed_summary">Aujourd’hui : %1$s jetons · %2$s</string>
     <string name="gemini_quota_status_429">Quota 429</string>
     <string name="gemini_quota_status_budget_hit">Budget atteint</string>
     <string name="gemini_quota_status_warn">Proche limite</string>
@@ -309,6 +311,14 @@
     <string name="gesture_touchpad_palm_hold">Maintien paume pavé tactile</string>
     <string name="gesture_touchpad_tap_hold">Appui maintenu pavé tactile</string>
     <string name="gesture_action_double_press">Double appui bouton d’action</string>
+    <string name="label_visor_hold_intent">Appui prolongé Visor 4.3 (TAP_AND_HOLD)</string>
+    <string name="visor_hold_intent_hint">Dans Visor 4.3.0+, choisissez « Send an intent » pour l’appui prolongé afin de déclencher cette action depuis vos lunettes.</string>
+    <string name="hold_intent_describe">Décrire</string>
+    <string name="hold_intent_read">Lire</string>
+    <string name="hold_intent_translate">Traduire</string>
+    <string name="hold_intent_toggle_live">Live</string>
+    <string name="hold_intent_toggle_gemini_live">Gemini Live</string>
+    <string name="hold_intent_off">Désactivé</string>
     <string name="toggle_ocr_vlm_fallback">Repli IA si l’OCR est vide</string>
     <string name="toggle_ocr_vlm_fallback_desc">Si l’OCR hors ligne ne trouve aucun texte, interroger le moteur d’IA visuelle actif.</string>
     <string name="toggle_phone_tts_fallback">Repli haut-parleur téléphone</string>
@@ -456,7 +466,12 @@
     <string name="vdk_btn_request_scopes">Demander les autorisations</string>
     <string name="vdk_btn_connect">Connecter</string>
     <string name="vdk_btn_disconnect">Déconnecter</string>
-    <string name="vdk_voice_hint">Une seule session VDK gère les autorisations essentielles (Caméra, Commandes, État, Voix) et les autorisations Astra optionnelles (Gyroscope, Outils Assistant, Micro).</string>
+    <string name="vdk_assistant_listening_active">Micro Visor actif (%1$s) · Voix en pause</string>
+    <string name="listening_start_wake_word">Mot-clé</string>
+    <string name="listening_start_follow_up">Suite</string>
+    <string name="listening_start_live_ai">Live AI Visor</string>
+    <string name="listening_start_other">Assistant</string>
+    <string name="vdk_voice_hint">Une seule session VDK 0.2.0 gère les autorisations essentielles (Caméra, Commandes, État, Voix) et optionnelles (Gyroscope, Outils Assistant, Micro, Paramètres, Écoute Assistant).</string>
 
     <!-- Notification unifiée du service -->
     <string name="notif_channel_name">Service Visor AI Vision</string>

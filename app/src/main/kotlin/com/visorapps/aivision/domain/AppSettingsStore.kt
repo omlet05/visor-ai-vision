@@ -127,6 +127,11 @@ class AppSettingsStore(
         refresh()
     }
 
+    fun setVisorHoldIntentAction(action: HoldIntentAction) {
+        prefs.edit { putString(KEY_VISOR_HOLD_INTENT_ACTION, action.wireName) }
+        refresh()
+    }
+
     fun setDefaultPhotoMode(mode: PhotoAnalysisMode) {
         prefs.edit { putString(KEY_DEFAULT_PHOTO_MODE, mode.name) }
         refresh()
@@ -292,6 +297,9 @@ class AppSettingsStore(
                 prefs.getString(KEY_LIVE_GESTURE, null),
                 GestureTrigger.TOUCHPAD_PALM_HOLD,
             ),
+            visorHoldIntentAction = HoldIntentAction.fromWireName(
+                prefs.getString(KEY_VISOR_HOLD_INTENT_ACTION, HoldIntentAction.DESCRIBE_SCENE.wireName),
+            ),
             defaultPhotoMode = defaultPhotoMode,
             smartFrameGating = prefs.getBoolean(KEY_SMART_FRAME_GATING, true),
             sceneSensitivity = SceneSensitivity.fromWireName(prefs.getString(KEY_SCENE_SENSITIVITY, null)),
@@ -345,6 +353,7 @@ class AppSettingsStore(
         const val KEY_GLASSES_GESTURES = "glasses_gestures_enabled"
         const val KEY_PHOTO_GESTURE = "photo_gesture"
         const val KEY_LIVE_GESTURE = "live_gesture"
+        const val KEY_VISOR_HOLD_INTENT_ACTION = "visor_hold_intent_action"
         const val KEY_DEFAULT_PHOTO_MODE = "default_photo_mode"
 
         const val KEY_SMART_FRAME_GATING = "smart_frame_gating"

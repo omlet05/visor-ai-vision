@@ -134,6 +134,25 @@ enum class GestureTrigger(
     }
 }
 
+/**
+ * Configurable action triggered by Visor 4.3.0+ Touch & Hold Android broadcast
+ * (`com.macedonga.visor.event.TAP_AND_HOLD`, configured in Visor as "Send an intent").
+ */
+enum class HoldIntentAction(val wireName: String) {
+    DESCRIBE_SCENE("describe_scene"),
+    READ_TEXT("read_text"),
+    TRANSLATE_PHOTO("translate_photo"),
+    TOGGLE_LIVE("toggle_live"),
+    TOGGLE_GEMINI_LIVE("toggle_gemini_live"),
+    OFF("off");
+
+    companion object {
+        fun fromWireName(raw: String?): HoldIntentAction =
+            entries.firstOrNull { it.wireName.equals(raw?.trim(), ignoreCase = true) }
+                ?: DESCRIBE_SCENE
+    }
+}
+
 enum class VisorConnectionState {
     MISSING,
     DISCONNECTED,
@@ -212,6 +231,7 @@ data class AppSettings(
     val glassesGesturesEnabled: Boolean = true,
     val photoGesture: GestureTrigger = GestureTrigger.TOUCHPAD_TRIPLE_TAP,
     val liveGesture: GestureTrigger = GestureTrigger.TOUCHPAD_PALM_HOLD,
+    val visorHoldIntentAction: HoldIntentAction = HoldIntentAction.DESCRIBE_SCENE,
     val defaultPhotoMode: PhotoAnalysisMode = PhotoAnalysisMode.DESCRIBE_SCENE,
 
     // Astra Local & Android XR UX settings
@@ -261,6 +281,9 @@ data class VisionRuntimeState(
     val connectionError: String? = null,
     val glasses: GlassesSnapshot? = null,
     val grantedScopes: Set<Scope> = emptySet(),
+    val visorAssistantListening: Boolean = false,
+    val visorAssistantListeningStart: String? = null,
+    val supportsListeningTopic: Boolean = false,
     val isServiceRunning: Boolean = false,
     val activeOperation: ActiveOperation = ActiveOperation.IDLE,
     val isLiveRunning: Boolean = false,
@@ -317,6 +340,7 @@ data class VisionRuntimeState(
             Scope.ASSISTANT,
             Scope.MICROPHONE,
             Scope.SETTINGS,
+            Scope.LISTENING,
         )
 
         val REQUIRED_SCOPES: Set<Scope> = linkedSetOf<Scope>().apply {

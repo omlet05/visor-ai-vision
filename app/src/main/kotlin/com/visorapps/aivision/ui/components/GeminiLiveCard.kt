@@ -219,7 +219,7 @@ fun GeminiLiveConfigCard(
     onGoogleSearchToggle: (Boolean) -> Unit,
     onBargeInToggle: (Boolean) -> Unit,
 ) {
-    var expanded by rememberSaveable { mutableStateOf(!settings.hasGeminiLiveApiKey) }
+    var expanded by rememberSaveable { mutableStateOf(false) }
     var apiKeyDraft by remember { mutableStateOf("") }
     var showApiKey by remember { mutableStateOf(false) }
     var customModelDraft by rememberSaveable(settings.geminiLiveModel) { mutableStateOf(settings.geminiLiveModel) }
@@ -256,7 +256,7 @@ fun GeminiLiveConfigCard(
                         stringResource(R.string.gemini_key_missing_summary)
                     },
                     style = MaterialTheme.typography.bodyMedium,
-                    color = if (settings.hasGeminiLiveApiKey) AiVisionColors.AccentGreen else AiVisionColors.AccentWarn,
+                    color = if (settings.hasGeminiLiveApiKey) AiVisionColors.AccentGreen else AiVisionColors.TextSecondary,
                 )
             }
             Icon(

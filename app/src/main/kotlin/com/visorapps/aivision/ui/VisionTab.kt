@@ -89,6 +89,7 @@ import com.visorapps.aivision.domain.AnalysisSource
 import com.visorapps.aivision.domain.AppLanguage
 import com.visorapps.aivision.domain.AppSettings
 import com.visorapps.aivision.domain.GestureTrigger
+import com.visorapps.aivision.domain.HoldIntentAction
 import com.visorapps.aivision.domain.LiteRtState
 import com.visorapps.aivision.domain.LiveAnalysisMode
 import com.visorapps.aivision.domain.LiveAudioChannel
@@ -103,6 +104,7 @@ import com.visorapps.aivision.ui.components.GeminiLiveActiveBanner
 import com.visorapps.aivision.ui.components.GeminiLiveConfigCard
 import com.visorapps.aivision.ui.components.GeminiQuotaCard
 import com.visorapps.aivision.ui.components.VisualMemoryCard
+import com.visorapps.aivision.ui.components.listeningStartLabel
 import com.visorapps.aivision.ui.components.scopeDisplayName
 import com.visorapps.aivision.ui.theme.AccessibleCard
 import com.visorapps.aivision.ui.theme.AccessibleRadioOption
@@ -165,6 +167,7 @@ fun VisionTab(
     onGesturesToggle: (Boolean) -> Unit,
     onPhotoGestureChange: (GestureTrigger) -> Unit,
     onLiveGestureChange: (GestureTrigger) -> Unit,
+    onHoldIntentActionChange: (HoldIntentAction) -> Unit,
     onDefaultPhotoModeChange: (PhotoAnalysisMode) -> Unit,
     onOcrVlmFallbackToggle: (Boolean) -> Unit,
     onPhoneTtsFallbackToggle: (Boolean) -> Unit,
@@ -340,6 +343,7 @@ fun VisionTab(
                 onGesturesToggle = onGesturesToggle,
                 onPhotoGestureChange = onPhotoGestureChange,
                 onLiveGestureChange = onLiveGestureChange,
+                onHoldIntentActionChange = onHoldIntentActionChange,
                 onDefaultPhotoModeChange = onDefaultPhotoModeChange,
                 onOcrVlmFallbackToggle = onOcrVlmFallbackToggle,
                 onPhoneTtsFallbackToggle = onPhoneTtsFallbackToggle,
@@ -1021,6 +1025,16 @@ private fun ConnectionStatusCard(
         }
         MiniTag(label = aiBadgeLabel, accent = aiBadgeAccent)
 
+        if (runtime.visorAssistantListening) {
+            MiniTag(
+                label = stringResource(
+                    R.string.vdk_assistant_listening_active,
+                    listeningStartLabel(runtime.visorAssistantListeningStart),
+                ),
+                accent = AiVisionColors.AccentGold,
+            )
+        }
+
         runtime.glasses?.let { glasses ->
             val defaultName = stringResource(R.string.status_glasses_default_name)
             val name = glasses.displayName ?: defaultName
@@ -1279,6 +1293,7 @@ private fun HandsFreeSettingsSection(
     onGesturesToggle: (Boolean) -> Unit,
     onPhotoGestureChange: (GestureTrigger) -> Unit,
     onLiveGestureChange: (GestureTrigger) -> Unit,
+    onHoldIntentActionChange: (HoldIntentAction) -> Unit,
     onDefaultPhotoModeChange: (PhotoAnalysisMode) -> Unit,
     onOcrVlmFallbackToggle: (Boolean) -> Unit,
     onPhoneTtsFallbackToggle: (Boolean) -> Unit,
@@ -1327,6 +1342,21 @@ private fun HandsFreeSettingsSection(
                     onSelect = onLiveGestureChange,
                 )
             }
+
+            HorizontalDivider(color = AiVisionColors.Border)
+
+            ChoiceChipRow(
+                label = stringResource(R.string.label_visor_hold_intent),
+                options = HoldIntentAction.entries,
+                selected = settings.visorHoldIntentAction,
+                optionLabel = { holdIntentActionLabel(it) },
+                onSelect = onHoldIntentActionChange,
+            )
+            Text(
+                text = stringResource(R.string.visor_hold_intent_hint),
+                style = MaterialTheme.typography.bodyMedium,
+                color = AiVisionColors.TextSecondary,
+            )
 
             HorizontalDivider(color = AiVisionColors.Border)
 
@@ -1683,6 +1713,16 @@ private fun gestureLabel(trigger: GestureTrigger): String = when (trigger) {
     GestureTrigger.TOUCHPAD_PALM_HOLD -> stringResource(R.string.gesture_touchpad_palm_hold)
     GestureTrigger.TOUCHPAD_TAP_HOLD -> stringResource(R.string.gesture_touchpad_tap_hold)
     GestureTrigger.ACTION_BUTTON_DOUBLE_PRESS -> stringResource(R.string.gesture_action_double_press)
+}
+
+@Composable
+private fun holdIntentActionLabel(action: HoldIntentAction): String = when (action) {
+    HoldIntentAction.DESCRIBE_SCENE -> stringResource(R.string.hold_intent_describe)
+    HoldIntentAction.READ_TEXT -> stringResource(R.string.hold_intent_read)
+    HoldIntentAction.TRANSLATE_PHOTO -> stringResource(R.string.hold_intent_translate)
+    HoldIntentAction.TOGGLE_LIVE -> stringResource(R.string.hold_intent_toggle_live)
+    HoldIntentAction.TOGGLE_GEMINI_LIVE -> stringResource(R.string.hold_intent_toggle_gemini_live)
+    HoldIntentAction.OFF -> stringResource(R.string.hold_intent_off)
 }
 
 private val TIME_FORMATTER: DateTimeFormatter =

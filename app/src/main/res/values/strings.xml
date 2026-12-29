@@ -37,7 +37,7 @@
     </plurals>
     <string name="btn_grant_optional_scopes">Grant Optional Astra Scopes</string>
     <string name="btn_manage_scopes">Review Visor Permissions</string>
-    <string name="scopes_all_granted">All Visor permissions granted (Core + Motion, Assistant, Mic)</string>
+    <string name="scopes_all_granted">All Visor permissions granted (Core + Motion, Assistant, Mic, Settings, Listening)</string>
     <string name="scopes_missing_detail">Missing permissions: %1$s</string>
     <string name="scopes_optional_missing_detail">Core Vision ready · Optional Astra scopes not yet granted: %1$s</string>
     <string name="scope_camera">Camera</string>
@@ -48,6 +48,7 @@
     <string name="scope_assistant">Assistant Tools</string>
     <string name="scope_microphone">Microphone</string>
     <string name="scope_settings">Glasses Settings</string>
+    <string name="scope_listening">Assistant Listening</string>
     <string name="btn_allow_notifications">Allow Notifications</string>
     <string name="notification_permission_hint">Enable notifications so Visor AI Vision keeps the local AI server, glasses gestures, and real-time vision active in the background.</string>
 
@@ -218,7 +219,7 @@
     <string name="gemini_transcript_assistant">Astra: %1$s</string>
     <string name="section_gemini_live_config">Gemini Live (Astra Cloud) Settings</string>
     <string name="gemini_key_configured_summary">API key saved · %1$s · Voice: %2$s</string>
-    <string name="gemini_key_missing_summary">No Gemini API key configured yet (tap to set up)</string>
+    <string name="gemini_key_missing_summary">Optional (Visor 4.3 also includes built-in Live AI) · Tap to set up</string>
     <string name="field_gemini_api_key">Gemini API Key</string>
     <string name="field_gemini_api_key_placeholder">Paste your Google AI Studio API key</string>
     <string name="gemini_api_key_saved_badge">Gemini API key encrypted in Android Keystore</string>
@@ -244,6 +245,7 @@
 
     <!-- Tab 1: Gemini AI Usage, Quota & 2-Step Verification -->
     <string name="section_gemini_quota">Gemini AI Quota &amp; Usage</string>
+    <string name="gemini_quota_collapsed_summary">Today: %1$s tokens · %2$s</string>
     <string name="gemini_quota_status_429">Quota 429</string>
     <string name="gemini_quota_status_budget_hit">Budget hit</string>
     <string name="gemini_quota_status_warn">Near limit</string>
@@ -298,6 +300,14 @@
     <string name="gesture_touchpad_palm_hold">Touchpad Palm Hold</string>
     <string name="gesture_touchpad_tap_hold">Touchpad Tap &amp; Hold</string>
     <string name="gesture_action_double_press">Action Button Double Press</string>
+    <string name="label_visor_hold_intent">Visor 4.3 Touch &amp; Hold (TAP_AND_HOLD)</string>
+    <string name="visor_hold_intent_hint">In Visor 4.3.0+, set Touch &amp; Hold to “Send an intent” to trigger this action directly from your glasses.</string>
+    <string name="hold_intent_describe">Describe</string>
+    <string name="hold_intent_read">Read</string>
+    <string name="hold_intent_translate">Translate</string>
+    <string name="hold_intent_toggle_live">Live</string>
+    <string name="hold_intent_toggle_gemini_live">Gemini Live</string>
+    <string name="hold_intent_off">Off</string>
     <string name="toggle_ocr_vlm_fallback">AI Fallback for Empty OCR</string>
     <string name="toggle_ocr_vlm_fallback_desc">If offline OCR detects no text, ask the active Visual AI engine instead.</string>
     <string name="toggle_phone_tts_fallback">Phone Speaker Fallback</string>
@@ -445,7 +455,12 @@
     <string name="vdk_btn_request_scopes">Request Scopes</string>
     <string name="vdk_btn_connect">Connect</string>
     <string name="vdk_btn_disconnect">Disconnect</string>
-    <string name="vdk_voice_hint">Single VDK session handles Core scopes (Camera, Inputs, State, Voice) and Optional Astra scopes (Motion gyro, Assistant tools, Microphone transcripts).</string>
+    <string name="vdk_assistant_listening_active">Visor mic active (%1$s) · TTS muted</string>
+    <string name="listening_start_wake_word">Wake word</string>
+    <string name="listening_start_follow_up">Follow-up</string>
+    <string name="listening_start_live_ai">Visor Live AI</string>
+    <string name="listening_start_other">Assistant</string>
+    <string name="vdk_voice_hint">Single VDK 0.2.0 session handles Core scopes (Camera, Inputs, State, Voice) and Optional scopes (Motion gyro, Assistant tools, Microphone, Settings, Assistant Listening).</string>
 
     <!-- Unified Foreground Notification -->
     <string name="notif_channel_name">Visor AI Vision Service</string>

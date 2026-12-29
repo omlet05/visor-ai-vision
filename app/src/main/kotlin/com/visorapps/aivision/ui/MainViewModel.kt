@@ -20,6 +20,7 @@ import com.visorapps.aivision.domain.ChatMessage
 import com.visorapps.aivision.domain.ChatRequest
 import com.visorapps.aivision.domain.ChatRole
 import com.visorapps.aivision.domain.GestureTrigger
+import com.visorapps.aivision.domain.HoldIntentAction
 import com.visorapps.aivision.domain.InferenceStats
 import com.visorapps.aivision.domain.LiteRtState
 import com.visorapps.aivision.domain.LiveAnalysisMode
@@ -352,6 +353,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setGlassesGesturesEnabled(enabled: Boolean) = container.settingsStore.setGlassesGesturesEnabled(enabled)
     fun setPhotoGesture(trigger: GestureTrigger) = container.settingsStore.setPhotoGesture(trigger)
     fun setLiveGesture(trigger: GestureTrigger) = container.settingsStore.setLiveGesture(trigger)
+    fun setVisorHoldIntentAction(action: HoldIntentAction) = container.settingsStore.setVisorHoldIntentAction(action)
     fun setDefaultPhotoMode(mode: PhotoAnalysisMode) = container.settingsStore.setDefaultPhotoMode(mode)
 
     fun setSmartFrameGating(enabled: Boolean) = container.settingsStore.setSmartFrameGating(enabled)

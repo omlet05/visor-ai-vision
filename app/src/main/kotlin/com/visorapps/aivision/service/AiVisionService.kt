@@ -37,6 +37,7 @@ import com.macedonga.visor.kit.protocol.LiveQuality
 import com.macedonga.visor.kit.protocol.Scope
 import com.macedonga.visor.kit.protocol.ThermalLevel
 import com.macedonga.visor.kit.protocol.ToolCall
+import com.macedonga.visor.kit.protocol.Topics
 import com.macedonga.visor.kit.protocol.VoiceRequest
 import com.visorapps.aivision.AiVisionApp
 import com.visorapps.aivision.AppContainer
@@ -53,6 +54,7 @@ import com.visorapps.aivision.domain.ChatMessage
 import com.visorapps.aivision.domain.ChatRequest
 import com.visorapps.aivision.domain.ChatRole
 import com.visorapps.aivision.domain.GlassesSnapshot
+import com.visorapps.aivision.domain.HoldIntentAction
 import com.visorapps.aivision.domain.ImageUtils
 import com.visorapps.aivision.domain.LiteRtState
 import com.visorapps.aivision.domain.LiveAnalysisMode
@@ -143,6 +145,7 @@ class AiVisionService : Service() {
     @Volatile
     private var fallbackJob: Job? = null
     private var receiverRegistered = false
+    private var tapAndHoldReceiverRegistered = false
     private var audioDeviceCallbackRegistered = false
     private var audioManager: AudioManager? = null
 
@@ -169,10 +172,19 @@ class AiVisionService : Service() {
     private val lastGeminiVideoEncodeMs = AtomicLong(0L)
     private val lastPhotoGestureMs = AtomicLong(0L)
     private val lastLiveGestureMs = AtomicLong(0L)
+    private val lastHoldIntentMs = AtomicLong(0L)
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             container.hybridRouter.refreshScreenState()
+        }
+    }
+
+    private val tapAndHoldReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (stopping.get()) return
+            if (intent.action != VISOR_TAP_AND_HOLD_ACTION) return
+            handleVisorTapAndHoldBroadcast()
         }
     }
 
@@ -188,6 +200,7 @@ class AiVisionService : Service() {
         if (stopping.get() || !initialized.compareAndSet(false, true)) return
 
         registerScreenReceiver()
+        registerTapAndHoldReceiver()
         registerAudioDeviceCallback()
         refreshAudioOutputRouteState()
         container.stateHolder.update { it.copy(isServiceRunning = true) }
@@ -265,6 +278,7 @@ class AiVisionService : Service() {
         memoryObserverJob?.cancel()
         memoryObserverJob = null
         unregisterScreenReceiver()
+        unregisterTapAndHoldReceiver()
         unregisterAudioDeviceCallback()
         runCatching { stopAllLiveModesImmediate() }
         runCatching { disconnectVisorInternal() }
@@ -277,6 +291,9 @@ class AiVisionService : Service() {
                 isServiceRunning = false,
                 isLiveRunning = false,
                 voiceTranslateActive = false,
+                visorAssistantListening = false,
+                visorAssistantListeningStart = null,
+                supportsListeningTopic = false,
                 geminiLiveState = GeminiLiveState.Idle,
                 activeOperation = ActiveOperation.IDLE,
                 visorConnection = VisorConnectionState.DISCONNECTED,
@@ -464,6 +481,7 @@ class AiVisionService : Service() {
         memoryObserverJob?.cancel()
         memoryObserverJob = null
         unregisterScreenReceiver()
+        unregisterTapAndHoldReceiver()
         unregisterAudioDeviceCallback()
         runCatching { stopAllLiveModesImmediate() }
         runCatching { disconnectVisorInternal() }
@@ -479,6 +497,9 @@ class AiVisionService : Service() {
                 isServiceRunning = false,
                 isLiveRunning = false,
                 voiceTranslateActive = false,
+                visorAssistantListening = false,
+                visorAssistantListeningStart = null,
+                supportsListeningTopic = false,
                 geminiLiveState = GeminiLiveState.Idle,
                 activeOperation = ActiveOperation.IDLE,
                 visorConnection = VisorConnectionState.DISCONNECTED,
@@ -539,6 +560,9 @@ class AiVisionService : Service() {
                 visorInstalled = installed,
                 visorConnection = if (installed) VisorConnectionState.DISCONNECTED else VisorConnectionState.MISSING,
                 glasses = null,
+                visorAssistantListening = false,
+                visorAssistantListeningStart = null,
+                supportsListeningTopic = false,
             )
         }
     }
@@ -604,24 +628,29 @@ class AiVisionService : Service() {
 
                 backoffMs = INITIAL_RECONNECT_MS
                 visorFlow.value = visor
-                var lastAppliedOpenKey: Pair<String, Set<Scope>>? = null
+                var lastAppliedOpenKey: OpenSessionKey? = null
 
                 try {
                     // INVARIANT: Never call visor.scopes() inside visor.state.collect!
                     // VisorState.Open is a regular class; KitClient.hello() pushes a new instance.
-                    // Always read welcome.granted directly and deduplicate by (visorVersion, granted).
+                    // Always read welcome.granted & welcome.topics directly and deduplicate by
+                    // (visorVersion, granted, topics).
                     visor.state.collect { state ->
                         when (state) {
                             is VisorState.Open -> {
                                 val scopes = state.welcome.granted.toSet()
-                                val openKey = state.welcome.visor to scopes
+                                val topics = state.welcome.topics.toSet()
+                                val openKey = OpenSessionKey(state.welcome.visor, scopes, topics)
                                 if (openKey == lastAppliedOpenKey &&
                                     container.stateHolder.current.visorConnection == VisorConnectionState.CONNECTED
                                 ) {
                                     return@collect
                                 }
-                                val scopesChanged = lastAppliedOpenKey == null || lastAppliedOpenKey?.second != scopes
+                                val streamsChanged = lastAppliedOpenKey == null ||
+                                    lastAppliedOpenKey?.granted != scopes ||
+                                    lastAppliedOpenKey?.topics != topics
                                 lastAppliedOpenKey = openKey
+                                val supportsListening = Topics.ASSISTANT_LISTENING.name in topics
                                 refreshAudioOutputRouteState()
                                 container.stateHolder.update {
                                     it.copy(
@@ -629,11 +658,12 @@ class AiVisionService : Service() {
                                         visorConnection = VisorConnectionState.CONNECTED,
                                         visorVersion = state.welcome.visor,
                                         grantedScopes = scopes,
+                                        supportsListeningTopic = supportsListening,
                                         connectionError = null,
                                     )
                                 }
-                                if (scopesChanged) {
-                                    startActiveStreams(visor, scopes)
+                                if (streamsChanged) {
+                                    startActiveStreams(visor, scopes, topics)
                                 }
                             }
 
@@ -647,6 +677,9 @@ class AiVisionService : Service() {
                                 container.stateHolder.update {
                                     it.copy(
                                         visorConnection = VisorConnectionState.DISCONNECTED,
+                                        visorAssistantListening = false,
+                                        visorAssistantListeningStart = null,
+                                        supportsListeningTopic = false,
                                         connectionError = state.error?.code?.id,
                                     )
                                 }
@@ -686,7 +719,7 @@ class AiVisionService : Service() {
         container.stateHolder.update { it.copy(grantedScopes = granted) }
     }
 
-    private fun startActiveStreams(visor: Visor, granted: Set<Scope>) {
+    private fun startActiveStreams(visor: Visor, granted: Set<Scope>, topics: Set<String>) {
         streamSupervisorJob?.cancel()
         streamSupervisorJob = serviceScope.launch {
             if (Scope.STATE in granted) {
@@ -706,12 +739,59 @@ class AiVisionService : Service() {
             if (Scope.ASSISTANT in granted) {
                 launch { collectAssistantTools(visor) }
             }
+            // Optional Visor 4.3.0+ assistant.listening stream (gracefully skipped on Visor < 4.3.0
+            // when Topics.ASSISTANT_LISTENING is absent or Scope.LISTENING is not granted).
+            if (Scope.LISTENING in granted && Topics.ASSISTANT_LISTENING.name in topics) {
+                launch { collectAssistantListening(visor) }
+            } else {
+                container.stateHolder.update {
+                    it.copy(visorAssistantListening = false, visorAssistantListeningStart = null)
+                }
+            }
             // Optional Glasses Settings (music_concurrency_enabled / audio_playback_during_capture_enabled).
             if (Scope.SETTINGS in granted) {
                 launch { readGlassesCaptureAudioState(visor) }
                 launch { collectGlassesCaptureAudioChanges(visor) }
             } else {
                 container.stateHolder.update { it.copy(glassesCaptureAudioEnabled = null) }
+            }
+        }
+    }
+
+    private suspend fun collectAssistantListening(visor: Visor) {
+        val tracker = AssistantListeningTracker()
+        try {
+            visor.assistant.listening
+                .catch { e ->
+                    Log.w(TAG, "assistant.listening stream ended: ${(e as? KitException)?.code ?: e.javaClass.simpleName}")
+                }
+                .collect { event ->
+                    val update = tracker.onEvent(
+                        id = event.id,
+                        open = event.open,
+                        startId = event.start.id,
+                    )
+                    container.stateHolder.update {
+                        it.copy(
+                            visorAssistantListening = update.isListening,
+                            visorAssistantListeningStart = update.activeStartId,
+                        )
+                    }
+                    if (update.shouldStopSpeech) {
+                        speechOut.stop()
+                    }
+                    if (update.shouldStopCompetingLive) {
+                        Log.i(
+                            TAG,
+                            "Visor native Live AI listening started (id=${event.id}); pausing competing live modes",
+                        )
+                        serviceScope.launch { stopAllLiveModesSuspend() }
+                    }
+                }
+        } finally {
+            tracker.reset()
+            container.stateHolder.update {
+                it.copy(visorAssistantListening = false, visorAssistantListeningStart = null)
             }
         }
     }
@@ -1492,7 +1572,7 @@ class AiVisionService : Service() {
                     mode == PhotoAnalysisMode.DESCRIBE_SCENE
                 ) {
                     { sentence ->
-                        if (!isGeminiLiveSessionActive()) {
+                        if (!isGeminiLiveSessionActive() && !container.stateHolder.current.visorAssistantListening) {
                             val flush = isFirstStreamedSentence
                             isFirstStreamedSentence = false
                             speechOut.speak(visor, sentence, container.settingsStore.current, interruptPhoneTts = flush)
@@ -1585,8 +1665,9 @@ class AiVisionService : Service() {
             backendLabel = backendLabel,
             addToHistory = source != AnalysisSource.SYSTEM,
         )
-        // Avoid talking over Gemini Live's full-duplex LiveAudioPlayout stream.
+        // Avoid talking over Gemini Live's full-duplex LiveAudioPlayout stream or Visor's open mic.
         if (isGeminiLiveSessionActive()) return
+        if (voiceRequest == null && container.stateHolder.current.visorAssistantListening) return
         if (voiceRequest != null) {
             speechOut.replyToVoiceRequest(visor, voiceRequest, text, settings)
         } else {
@@ -1952,11 +2033,16 @@ class AiVisionService : Service() {
                 val notice = getString(R.string.spoken_live_vlm_fallback_notice)
                 container.earconPlayer.play(Earcon.ALERT)
                 container.stateHolder.recordAnnouncement(notice, AnalysisSource.SYSTEM, addToHistory = false)
-                speechOut.speak(visor, notice, settings, isLiveCameraActive = true)
+                if (!container.stateHolder.current.visorAssistantListening) {
+                    speechOut.speak(visor, notice, settings, isLiveCameraActive = true)
+                }
             }
         } else if (outcome.source == AnalysisSource.VLM_LIVE) {
             liveVlmFallbackNotified.set(false)
         }
+
+        // Stay silent while Visor 4.3.0+ assistant mic is actively listening.
+        if (container.stateHolder.current.visorAssistantListening) return
 
         val spoken = outcome.text
         if (!spoken.isNullOrBlank() && deduplicator.shouldSpeak(spoken)) {
@@ -2521,6 +2607,7 @@ class AiVisionService : Service() {
                 }
                 .collect { transcript ->
                     if (transcript.partial || transcript.text.isBlank()) return@collect
+                    if (container.stateHolder.current.visorAssistantListening) return@collect
                     val target = container.settingsStore.current.targetLanguage
                     container.earconPlayer.play(Earcon.TRANSLATE)
                     val sentenceFlow = container.liveTranslator.translateSpoken(
@@ -2631,6 +2718,48 @@ class AiVisionService : Service() {
         if (!receiverRegistered) return
         runCatching { unregisterReceiver(screenReceiver) }
         receiverRegistered = false
+    }
+
+    private fun registerTapAndHoldReceiver() {
+        if (tapAndHoldReceiverRegistered) return
+        val filter = IntentFilter(VISOR_TAP_AND_HOLD_ACTION)
+        ContextCompat.registerReceiver(
+            this,
+            tapAndHoldReceiver,
+            filter,
+            ContextCompat.RECEIVER_EXPORTED,
+        )
+        tapAndHoldReceiverRegistered = true
+    }
+
+    private fun unregisterTapAndHoldReceiver() {
+        if (!tapAndHoldReceiverRegistered) return
+        runCatching { unregisterReceiver(tapAndHoldReceiver) }
+        tapAndHoldReceiverRegistered = false
+    }
+
+    private fun handleVisorTapAndHoldBroadcast() {
+        if (stopping.get()) return
+        val action = container.settingsStore.current.visorHoldIntentAction
+        if (action == HoldIntentAction.OFF) return
+
+        val now = SystemClock.elapsedRealtime()
+        val prev = lastHoldIntentMs.get()
+        if (now - prev < GESTURE_DEBOUNCE_MS || !lastHoldIntentMs.compareAndSet(prev, now)) {
+            return
+        }
+
+        Log.i(TAG, "Received Visor TAP_AND_HOLD broadcast -> $action")
+        serviceScope.launch {
+            when (action) {
+                HoldIntentAction.DESCRIBE_SCENE -> captureAndAnalyze(PhotoAnalysisMode.DESCRIBE_SCENE)
+                HoldIntentAction.READ_TEXT -> captureAndAnalyze(PhotoAnalysisMode.READ_TEXT)
+                HoldIntentAction.TRANSLATE_PHOTO -> captureAndAnalyze(PhotoAnalysisMode.TRANSLATE_TEXT)
+                HoldIntentAction.TOGGLE_LIVE -> toggleLiveVision()
+                HoldIntentAction.TOGGLE_GEMINI_LIVE -> toggleGeminiLive()
+                HoldIntentAction.OFF -> Unit
+            }
+        }
     }
 
     private fun createNotificationChannel() {
@@ -2756,6 +2885,12 @@ class AiVisionService : Service() {
         }
     }
 
+    private data class OpenSessionKey(
+        val visorVersion: String,
+        val granted: Set<Scope>,
+        val topics: Set<String>,
+    )
+
     private data class NotificationSnapshot(
         val serverState: ServerState,
         val liteRtState: LiteRtState,
@@ -2829,6 +2964,7 @@ class AiVisionService : Service() {
         const val ACTION_TEST_LIVE_AUDIO = "com.visorapps.aivision.action.TEST_LIVE_AUDIO"
         const val ACTION_HANDLE_VOICE_REQUEST = "com.visorapps.aivision.action.HANDLE_VOICE_REQUEST"
         const val ACTION_STOP_SERVICE = "com.visorapps.aivision.action.STOP_SERVICE"
+        const val VISOR_TAP_AND_HOLD_ACTION = "com.macedonga.visor.event.TAP_AND_HOLD"
 
         const val EXTRA_PHOTO_MODE = "extra_photo_mode"
         const val EXTRA_TEXT = "extra_text"

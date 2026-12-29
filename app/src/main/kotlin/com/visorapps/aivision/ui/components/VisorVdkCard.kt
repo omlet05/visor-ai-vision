@@ -19,6 +19,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.macedonga.visor.kit.protocol.Link
+import com.macedonga.visor.kit.protocol.ListeningStart
 import com.macedonga.visor.kit.protocol.Scope
 import com.visorapps.aivision.R
 import com.visorapps.aivision.domain.VisionRuntimeState
@@ -79,6 +80,16 @@ fun VisorVdkCard(
                     fontWeight = FontWeight.Medium,
                 )
             }
+        }
+
+        if (runtime.visorAssistantListening) {
+            MiniTag(
+                label = stringResource(
+                    R.string.vdk_assistant_listening_active,
+                    listeningStartLabel(runtime.visorAssistantListeningStart),
+                ),
+                accent = AiVisionColors.AccentGold,
+            )
         }
 
         // Show all unified VDK scopes (Core + Optional Astra scopes: granted green, missing amber).
@@ -172,5 +183,14 @@ fun scopeDisplayName(scope: Scope): String = when (scope) {
     Scope.ASSISTANT -> stringResource(R.string.scope_assistant)
     Scope.MICROPHONE -> stringResource(R.string.scope_microphone)
     Scope.SETTINGS -> stringResource(R.string.scope_settings)
+    Scope.LISTENING -> stringResource(R.string.scope_listening)
     else -> scope.id
+}
+
+@Composable
+fun listeningStartLabel(startId: String?): String = when (startId) {
+    ListeningStart.WAKE_WORD.id -> stringResource(R.string.listening_start_wake_word)
+    ListeningStart.FOLLOW_UP.id -> stringResource(R.string.listening_start_follow_up)
+    ListeningStart.LIVE_AI.id -> stringResource(R.string.listening_start_live_ai)
+    else -> stringResource(R.string.listening_start_other)
 }
