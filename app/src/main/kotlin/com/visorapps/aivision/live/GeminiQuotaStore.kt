@@ -70,21 +70,22 @@ private class SharedPrefsQuotaStore(
     override fun getBoolean(key: String, default: Boolean): Boolean = prefs.getBoolean(key, default)
     override fun write(block: (QuotaEditor) -> Unit) {
         prefs.edit {
+            val spEditor = this
             val editor = object : QuotaEditor {
                 override fun putString(key: String, value: String?) {
-                    if (value == null) remove(key) else putString(key, value)
+                    if (value == null) spEditor.remove(key) else spEditor.putString(key, value)
                 }
                 override fun putInt(key: String, value: Int) {
-                    putInt(key, value)
+                    spEditor.putInt(key, value)
                 }
                 override fun putLong(key: String, value: Long) {
-                    putLong(key, value)
+                    spEditor.putLong(key, value)
                 }
                 override fun putBoolean(key: String, value: Boolean) {
-                    putBoolean(key, value)
+                    spEditor.putBoolean(key, value)
                 }
                 override fun remove(key: String) {
-                    remove(key)
+                    spEditor.remove(key)
                 }
             }
             block(editor)
