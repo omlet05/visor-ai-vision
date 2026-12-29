@@ -53,6 +53,7 @@ class GeminiLiveClient(
     private val config: GeminiLiveConfig,
     private val onToolCall: (suspend (name: String, argsJson: String) -> Pair<String, Boolean>)? = null,
     private val onTurnFinished: ((GeminiLiveTranscript) -> Unit)? = null,
+    private val onOutputSentence: ((String) -> Unit)? = null,
     private val onBargeIn: (() -> Unit)? = null,
     private val onUsageReported: ((promptDelta: Long, responseDelta: Long, thoughtsDelta: Long, totalDelta: Long) -> Unit)? = null,
     private val onQuotaExceeded: ((reason: String) -> Unit)? = null,
@@ -127,6 +128,7 @@ class GeminiLiveClient(
     private val turnLock = Any()
     private var currentTurn: TurnBuffer? = null
     private var carryByte: Int = -1
+    private val outputSentenceExtractor = IncrementalSentenceExtractor()
 
     private val usageLock = Any()
     private var lastSocketPromptTokens: Long = 0L
@@ -781,6 +783,7 @@ class GeminiLiveClient(
         playout.interrupt()
         synchronized(turnLock) {
             carryByte = -1
+            outputSentenceExtractor.clear()
             val turn = currentTurn
             if (turn != null && (turn.audioReceived || turn.assistantText.isNotEmpty())) {
                 turn.completed = true
@@ -807,16 +810,29 @@ class GeminiLiveClient(
     }
 
     private fun appendAssistantTranscript(delta: String) {
-        val snapshot = synchronized(turnLock) {
+        val (snapshot, readySentences) = synchronized(turnLock) {
             val turn = ensureActiveTurnLocked()
             turn.assistantText.append(delta)
-            GeminiLiveTranscript(
+            val snap = GeminiLiveTranscript(
                 userText = turn.userText.toString().trim(),
                 assistantText = turn.assistantText.toString().trim(),
                 timestampMs = System.currentTimeMillis(),
             )
+            val emitted = if (onOutputSentence != null) {
+                outputSentenceExtractor.append(delta)
+            } else {
+                emptyList()
+            }
+            snap to emitted
         }
         _currentTranscript.value = snapshot
+        if (readySentences.isNotEmpty()) {
+            onOutputSentence?.let { cb ->
+                for (sentence in readySentences) {
+                    runCatching { cb(sentence) }
+                }
+            }
+        }
     }
 
     private fun handleIncomingAudioChunk(rawBytes: ByteArray) {
@@ -853,8 +869,12 @@ class GeminiLiveClient(
     }
 
     private fun handleTurnComplete() {
+        var trailingSentence: String? = null
         val completedTranscript = synchronized(turnLock) {
             carryByte = -1
+            if (onOutputSentence != null) {
+                trailingSentence = outputSentenceExtractor.flush()
+            }
             val turn = currentTurn ?: return
             if (turn.completed) return
             turn.completed = true
@@ -871,6 +891,9 @@ class GeminiLiveClient(
             }
         }
 
+        trailingSentence?.let { sentence ->
+            onOutputSentence?.let { cb -> runCatching { cb(sentence) } }
+        }
         if (completedTranscript != null) {
             _currentTranscript.value = completedTranscript
             onTurnFinished?.let { cb -> runCatching { cb(completedTranscript) } }
@@ -1076,6 +1099,7 @@ class GeminiLiveClient(
         synchronized(turnLock) {
             carryByte = -1
             currentTurn = null
+            outputSentenceExtractor.clear()
         }
         synchronized(usageLock) {
             lastSocketPromptTokens = 0L
@@ -1189,6 +1213,57 @@ class GeminiLiveClient(
                 .readTimeout(0, TimeUnit.MILLISECONDS)
                 .pingInterval(20, TimeUnit.SECONDS)
                 .build()
+        }
+    }
+
+    /**
+     * Lightweight incremental sentence splitter for Gemini Live output transcription deltas
+     * (used in [com.visorapps.aivision.domain.LiveAudioChannel.GLASSES_VDK_TTS] mode).
+     */
+    internal class IncrementalSentenceExtractor {
+        private val buffer = StringBuilder()
+
+        fun append(delta: String): List<String> {
+            if (delta.isEmpty()) return emptyList()
+            buffer.append(delta)
+            val emitted = mutableListOf<String>()
+            var i = 0
+            while (i < buffer.length) {
+                val ch = buffer[i]
+                if (ch == '\n') {
+                    val candidate = buffer.substring(0, i).trim()
+                    buffer.delete(0, i + 1)
+                    if (candidate.isNotEmpty()) {
+                        emitted.add(candidate)
+                    }
+                    i = 0
+                    continue
+                }
+                if ((ch == '.' || ch == '!' || ch == '?') && i + 1 < buffer.length && buffer[i + 1].isWhitespace()) {
+                    val candidate = buffer.substring(0, i + 1).trim()
+                    buffer.delete(0, i + 2)
+                    while (buffer.isNotEmpty() && buffer[0].isWhitespace()) {
+                        buffer.deleteCharAt(0)
+                    }
+                    if (candidate.length >= 2) {
+                        emitted.add(candidate)
+                    }
+                    i = 0
+                    continue
+                }
+                i++
+            }
+            return emitted
+        }
+
+        fun flush(): String? {
+            val remaining = buffer.toString().trim()
+            buffer.setLength(0)
+            return remaining.takeIf { it.isNotEmpty() }
+        }
+
+        fun clear() {
+            buffer.setLength(0)
         }
     }
 }

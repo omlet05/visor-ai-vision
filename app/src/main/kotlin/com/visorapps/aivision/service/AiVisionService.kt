@@ -56,6 +56,7 @@ import com.visorapps.aivision.domain.GlassesSnapshot
 import com.visorapps.aivision.domain.ImageUtils
 import com.visorapps.aivision.domain.LiteRtState
 import com.visorapps.aivision.domain.LiveAnalysisMode
+import com.visorapps.aivision.domain.LiveAudioChannel
 import com.visorapps.aivision.domain.PhotoAnalysisMode
 import com.visorapps.aivision.domain.ServerState
 import com.visorapps.aivision.domain.VisorConnectionState
@@ -79,6 +80,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -177,7 +179,7 @@ class AiVisionService : Service() {
     override fun onCreate() {
         super.onCreate()
         container = (application as AiVisionApp).container
-        speechOut = SpeechOut(this)
+        speechOut = SpeechOut(this, container.communicationAudioRouter)
         audioManager = getSystemService(AudioManager::class.java)
         createNotificationChannel()
     }
@@ -266,6 +268,7 @@ class AiVisionService : Service() {
         unregisterAudioDeviceCallback()
         runCatching { stopAllLiveModesImmediate() }
         runCatching { disconnectVisorInternal() }
+        runCatching { container.communicationAudioRouter.releaseAll() }
         container.stopOpenAiServerAsync()
         runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
         runCatching { getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID) }
@@ -427,6 +430,10 @@ class AiVisionService : Service() {
                 serviceScope.launch { handleTestGlassesAudioAction() }
             }
 
+            ACTION_TEST_LIVE_AUDIO -> {
+                serviceScope.launch { handleTestLiveAudioAction() }
+            }
+
             ACTION_HANDLE_VOICE_REQUEST -> {
                 val rawJson = intent.getStringExtra(VoiceLaunch.EXTRA_REQUEST)
                 val request = rawJson?.let {
@@ -460,6 +467,7 @@ class AiVisionService : Service() {
         unregisterAudioDeviceCallback()
         runCatching { stopAllLiveModesImmediate() }
         runCatching { disconnectVisorInternal() }
+        runCatching { container.communicationAudioRouter.releaseAll() }
         runCatching { container.earconPlayer.releaseTracks() }
         container.stopOpenAiServerAsync()
         runCatching { speechOut.close() }
@@ -889,6 +897,33 @@ class AiVisionService : Service() {
         if (!isGeminiLiveSessionActive()) {
             speechOut.speak(visorFlow.value, msg, container.settingsStore.current)
         }
+    }
+
+    private suspend fun handleTestLiveAudioAction() {
+        refreshAudioOutputRouteState()
+        val settings = container.settingsStore.current
+        val channelName = liveChannelDisplayName(settings.liveAudioChannel)
+        val msg = getString(R.string.spoken_live_audio_test_message, channelName)
+        container.stateHolder.recordAnnouncement(msg, AnalysisSource.SYSTEM, addToHistory = false)
+        if (!isGeminiLiveSessionActive()) {
+            speechOut.speak(
+                visor = visorFlow.value,
+                text = msg,
+                settings = settings,
+                interruptPhoneTts = true,
+                isLiveCameraActive = true,
+            )
+            speechOut.lastUsedLiveRouteLabel?.let { route ->
+                container.stateHolder.update { it.copy(activeLiveAudioRoute = route) }
+            }
+        }
+    }
+
+    private fun liveChannelDisplayName(channel: LiveAudioChannel): String = when (channel) {
+        LiveAudioChannel.BLUETOOTH_HFP_CALL -> getString(R.string.live_audio_channel_hfp)
+        LiveAudioChannel.GLASSES_VDK_TTS -> getString(R.string.live_audio_channel_vdk)
+        LiveAudioChannel.BLUETOOTH_MEDIA_A2DP -> getString(R.string.live_audio_channel_a2dp)
+        LiveAudioChannel.PHONE_SPEAKER -> getString(R.string.live_audio_channel_speaker)
     }
 
     private suspend fun collectGlassesStatus(visor: Visor) {
@@ -1740,6 +1775,7 @@ class AiVisionService : Service() {
             it.copy(
                 isLiveRunning = false,
                 voiceTranslateActive = false,
+                activeLiveAudioRoute = null,
                 geminiLiveState = GeminiLiveState.Idle,
                 activeOperation = if (captureInFlight.get()) it.activeOperation else ActiveOperation.IDLE,
             )
@@ -1890,6 +1926,7 @@ class AiVisionService : Service() {
                 container.stateHolder.update {
                     it.copy(
                         isLiveRunning = false,
+                        activeLiveAudioRoute = if (it.isGeminiLiveActive) it.activeLiveAudioRoute else null,
                         activeOperation = when {
                             captureInFlight.get() -> it.activeOperation
                             it.isGeminiLiveActive -> ActiveOperation.GEMINI_LIVE_RUNNING
@@ -1915,7 +1952,7 @@ class AiVisionService : Service() {
                 val notice = getString(R.string.spoken_live_vlm_fallback_notice)
                 container.earconPlayer.play(Earcon.ALERT)
                 container.stateHolder.recordAnnouncement(notice, AnalysisSource.SYSTEM, addToHistory = false)
-                speechOut.speak(visor, notice, settings)
+                speechOut.speak(visor, notice, settings, isLiveCameraActive = true)
             }
         } else if (outcome.source == AnalysisSource.VLM_LIVE) {
             liveVlmFallbackNotified.set(false)
@@ -1931,7 +1968,16 @@ class AiVisionService : Service() {
                 source = outcome.source,
                 backendLabel = outcome.backendLabel,
             )
-            speechOut.speak(visor, spoken, settings, interruptPhoneTts = false)
+            speechOut.speak(
+                visor = visor,
+                text = spoken,
+                settings = settings,
+                interruptPhoneTts = false,
+                isLiveCameraActive = true,
+            )
+            speechOut.lastUsedLiveRouteLabel?.let { route ->
+                container.stateHolder.update { it.copy(activeLiveAudioRoute = route) }
+            }
         }
     }
 
@@ -2087,12 +2133,28 @@ class AiVisionService : Service() {
         val quotaExceededHit = AtomicBoolean(false)
         val budgetExceededHit = AtomicBoolean(false)
         val backendTag = "Gemini Live (${liveConfig.model})"
+        val liveChannel = settings.liveAudioChannel
+        val useVdkTtsOutput = liveChannel == LiveAudioChannel.GLASSES_VDK_TTS
+        val vdkSentenceQueue = if (useVdkTtsOutput) Channel<String>(Channel.UNLIMITED) else null
         var sessionStartedRecorded = false
         var lastDurationFlushElapsedMs = 0L
 
+        if (useVdkTtsOutput) {
+            container.stateHolder.update {
+                it.copy(activeLiveAudioRoute = getString(R.string.live_route_vdk_tts))
+            }
+        }
+
         val client = GeminiLiveClient(
             config = liveConfig,
-            playout = LiveAudioPlayout(context = applicationContext),
+            playout = LiveAudioPlayout(
+                context = applicationContext,
+                liveAudioChannel = liveChannel,
+                commRouter = container.communicationAudioRouter,
+                onActiveRouteChanged = { route ->
+                    container.stateHolder.update { it.copy(activeLiveAudioRoute = route) }
+                },
+            ),
             onToolCall = { name, argsJson ->
                 if (name == GeminiLiveClient.TOOL_VISION_RECALL_MEMORY) {
                     val parsedArgs = runCatching { JSONObject(argsJson) }.getOrNull()
@@ -2128,7 +2190,20 @@ class AiVisionService : Service() {
                     )
                 }
             },
+            onOutputSentence = if (vdkSentenceQueue != null) {
+                { sentence ->
+                    vdkSentenceQueue.trySend(sentence)
+                }
+            } else {
+                null
+            },
             onBargeIn = {
+                if (vdkSentenceQueue != null) {
+                    while (vdkSentenceQueue.tryReceive().isSuccess) {
+                        // Discard queued VDK sentences immediately on barge-in.
+                    }
+                    speechOut.stop()
+                }
                 serviceScope.launch(Dispatchers.IO) {
                     container.earconPlayer.play(Earcon.BARGE_IN)
                 }
@@ -2203,6 +2278,27 @@ class AiVisionService : Service() {
                         }
                     },
                 )
+                if (vdkSentenceQueue != null) {
+                    mirrorJobs.add(
+                        launch {
+                            for (sentence in vdkSentenceQueue) {
+                                val cleaned = VisionPrompts.cleanForSpeech(sentence)
+                                if (cleaned.isNotBlank()) {
+                                    speechOut.speak(
+                                        visor = visor,
+                                        text = cleaned,
+                                        settings = container.settingsStore.current,
+                                        interruptPhoneTts = false,
+                                        isLiveCameraActive = true,
+                                    )
+                                    speechOut.lastUsedLiveRouteLabel?.let { route ->
+                                        container.stateHolder.update { it.copy(activeLiveAudioRoute = route) }
+                                    }
+                                }
+                            }
+                        },
+                    )
+                }
 
                 try {
                     client.start()
@@ -2296,6 +2392,7 @@ class AiVisionService : Service() {
                     container.geminiQuotaStore.recordSessionDurationSeconds(remainingSec)
                 }
             }
+            vdkSentenceQueue?.close()
             activeGeminiClient.compareAndSet(client, null)
             runCatching { client.close() }
             if (geminiLiveJob === myJob) {
@@ -2304,6 +2401,7 @@ class AiVisionService : Service() {
                 if (!fallbackRequested.get()) {
                     container.stateHolder.update {
                         it.copy(
+                            activeLiveAudioRoute = if (it.isLiveRunning) it.activeLiveAudioRoute else null,
                             geminiLiveState = if (it.geminiLiveState is GeminiLiveState.Error) it.geminiLiveState else GeminiLiveState.Idle,
                             activeOperation = when {
                                 captureInFlight.get() -> it.activeOperation
@@ -2728,6 +2826,7 @@ class AiVisionService : Service() {
         const val ACTION_REFRESH_SCOPES = "com.visorapps.aivision.action.REFRESH_SCOPES"
         const val ACTION_ENABLE_CAPTURE_AUDIO = "com.visorapps.aivision.action.ENABLE_CAPTURE_AUDIO"
         const val ACTION_TEST_GLASSES_AUDIO = "com.visorapps.aivision.action.TEST_GLASSES_AUDIO"
+        const val ACTION_TEST_LIVE_AUDIO = "com.visorapps.aivision.action.TEST_LIVE_AUDIO"
         const val ACTION_HANDLE_VOICE_REQUEST = "com.visorapps.aivision.action.HANDLE_VOICE_REQUEST"
         const val ACTION_STOP_SERVICE = "com.visorapps.aivision.action.STOP_SERVICE"
 

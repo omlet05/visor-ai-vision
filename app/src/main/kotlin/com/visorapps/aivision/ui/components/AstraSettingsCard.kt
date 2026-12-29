@@ -11,6 +11,7 @@ import com.visorapps.aivision.astra.SceneSensitivity
 import com.visorapps.aivision.astra.TargetLanguage
 import com.visorapps.aivision.domain.AppLanguage
 import com.visorapps.aivision.domain.AppSettings
+import com.visorapps.aivision.domain.LiveAudioChannel
 import com.visorapps.aivision.domain.SpeechOutputRoute
 import com.visorapps.aivision.ui.theme.AccessibleSwitchRow
 import com.visorapps.aivision.ui.theme.AiVisionColors
@@ -30,6 +31,7 @@ fun AstraSettingsCard(
     onTargetLanguageChange: (TargetLanguage) -> Unit,
     onAppLanguageChange: (AppLanguage) -> Unit,
     onSpeechOutputRouteChange: (SpeechOutputRoute) -> Unit,
+    onLiveAudioChannelChange: (LiveAudioChannel) -> Unit,
 ) {
     SectionCard(
         title = stringResource(R.string.section_astra_settings),
@@ -138,6 +140,21 @@ fun AstraSettingsCard(
                 }
             },
             onSelect = onSpeechOutputRouteChange,
+        )
+
+        ChoiceChipRow(
+            label = stringResource(R.string.label_live_audio_channel),
+            options = LiveAudioChannel.entries,
+            selected = settings.liveAudioChannel,
+            optionLabel = { channel ->
+                when (channel) {
+                    LiveAudioChannel.BLUETOOTH_HFP_CALL -> stringResource(R.string.live_audio_channel_hfp)
+                    LiveAudioChannel.GLASSES_VDK_TTS -> stringResource(R.string.live_audio_channel_vdk)
+                    LiveAudioChannel.BLUETOOTH_MEDIA_A2DP -> stringResource(R.string.live_audio_channel_a2dp)
+                    LiveAudioChannel.PHONE_SPEAKER -> stringResource(R.string.live_audio_channel_speaker)
+                }
+            },
+            onSelect = onLiveAudioChannelChange,
         )
     }
 }

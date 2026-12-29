@@ -91,6 +91,7 @@ import com.visorapps.aivision.domain.AppSettings
 import com.visorapps.aivision.domain.GestureTrigger
 import com.visorapps.aivision.domain.LiteRtState
 import com.visorapps.aivision.domain.LiveAnalysisMode
+import com.visorapps.aivision.domain.LiveAudioChannel
 import com.visorapps.aivision.domain.PhotoAnalysisMode
 import com.visorapps.aivision.domain.SpeechOutputRoute
 import com.visorapps.aivision.domain.VisionRuntimeState
@@ -125,6 +126,7 @@ fun VisionTab(
     onRequestScopes: () -> Unit,
     onEnableCaptureAudio: () -> Unit,
     onTestGlassesAudio: () -> Unit,
+    onTestLiveAudio: () -> Unit,
     onDescribeScene: () -> Unit,
     onReadText: () -> Unit,
     onTranslatePhoto: () -> Unit,
@@ -140,6 +142,7 @@ fun VisionTab(
     onIntervalChange: (Float) -> Unit,
     onAppLanguageChange: (AppLanguage) -> Unit,
     onSpeechOutputRouteChange: (SpeechOutputRoute) -> Unit,
+    onLiveAudioChannelChange: (LiveAudioChannel) -> Unit,
     onSmartFrameGatingToggle: (Boolean) -> Unit,
     onSceneSensitivityChange: (SceneSensitivity) -> Unit,
     onEarconsToggle: (Boolean) -> Unit,
@@ -196,9 +199,12 @@ fun VisionTab(
         item(key = "audio_route_status") {
             AudioRouteAndCaptureCard(
                 runtime = uiState.runtime,
+                settings = uiState.settings,
+                onSelectLiveAudioChannel = onLiveAudioChannelChange,
                 onEnableCaptureAudio = onEnableCaptureAudio,
                 onRequestScopes = onRequestScopes,
                 onTestAudio = onTestGlassesAudio,
+                onTestLiveAudio = onTestLiveAudio,
             )
         }
 
@@ -291,6 +297,7 @@ fun VisionTab(
                 onTargetLanguageChange = onTargetLanguageChange,
                 onAppLanguageChange = onAppLanguageChange,
                 onSpeechOutputRouteChange = onSpeechOutputRouteChange,
+                onLiveAudioChannelChange = onLiveAudioChannelChange,
             )
         }
 
@@ -566,9 +573,12 @@ private fun PrimaryActionsSection(
 @Composable
 private fun AudioRouteAndCaptureCard(
     runtime: VisionRuntimeState,
+    settings: AppSettings,
+    onSelectLiveAudioChannel: (LiveAudioChannel) -> Unit,
     onEnableCaptureAudio: () -> Unit,
     onRequestScopes: () -> Unit,
     onTestAudio: () -> Unit,
+    onTestLiveAudio: () -> Unit,
 ) {
     val hasSettingsScope = Scope.SETTINGS in runtime.grantedScopes
     val captureAudioBlocked = runtime.glassesCaptureAudioEnabled == false
@@ -585,46 +595,61 @@ private fun AudioRouteAndCaptureCard(
     AccessibleCard(
         borderColor = if (showWarning) AiVisionColors.AccentWarn else AiVisionColors.Border,
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = stringResource(R.string.section_audio_route),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = AiVisionColors.TextPrimary,
+                modifier = Modifier.semantics { heading() },
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text(
-                    text = stringResource(R.string.section_audio_route),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = AiVisionColors.TextPrimary,
-                    modifier = Modifier.semantics { heading() },
+                MiniTag(
+                    label = routeLabel,
+                    accent = if (btName != null) AiVisionColors.AccentGreen else AiVisionColors.AccentWarn,
                 )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
+                runtime.activeLiveAudioRoute?.let { liveRoute ->
                     MiniTag(
-                        label = routeLabel,
-                        accent = if (btName != null) AiVisionColors.AccentGreen else AiVisionColors.AccentWarn,
+                        label = stringResource(R.string.live_route_active_badge, liveRoute),
+                        accent = AiVisionColors.AccentCyan,
                     )
-                    if (runtime.glassesCaptureAudioEnabled == true) {
-                        MiniTag(
-                            label = stringResource(R.string.capture_audio_badge_ok),
-                            accent = AiVisionColors.AccentCyan,
-                        )
-                    } else if (captureAudioBlocked) {
-                        MiniTag(
-                            label = stringResource(R.string.capture_audio_badge_muted),
-                            accent = AiVisionColors.AccentWarn,
-                        )
-                    }
+                }
+                if (runtime.glassesCaptureAudioEnabled == true) {
+                    MiniTag(
+                        label = stringResource(R.string.capture_audio_badge_ok),
+                        accent = AiVisionColors.AccentCyan,
+                    )
+                } else if (captureAudioBlocked) {
+                    MiniTag(
+                        label = stringResource(R.string.capture_audio_badge_muted),
+                        accent = AiVisionColors.AccentWarn,
+                    )
                 }
             }
+        }
 
+        ChoiceChipRow(
+            label = stringResource(R.string.label_live_audio_channel),
+            options = LiveAudioChannel.entries,
+            selected = settings.liveAudioChannel,
+            optionLabel = { channel -> liveAudioChannelLabel(channel) },
+            onSelect = onSelectLiveAudioChannel,
+        )
+
+        Text(
+            text = stringResource(R.string.live_audio_channel_desc),
+            style = MaterialTheme.typography.bodyMedium,
+            color = AiVisionColors.TextSecondary,
+        )
+
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
             OutlinedButton(
                 onClick = onTestAudio,
                 border = BorderStroke(1.5.dp, AiVisionColors.AccentCyan),
@@ -641,6 +666,26 @@ private fun AudioRouteAndCaptureCard(
                 Text(
                     text = stringResource(R.string.btn_test_glasses_audio),
                     color = AiVisionColors.AccentCyan,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+
+            OutlinedButton(
+                onClick = onTestLiveAudio,
+                border = BorderStroke(1.5.dp, AiVisionColors.AccentGold),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.heightIn(min = 52.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                    contentDescription = null,
+                    tint = AiVisionColors.AccentGold,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = stringResource(R.string.btn_test_live_audio),
+                    color = AiVisionColors.AccentGold,
                     fontWeight = FontWeight.Bold,
                 )
             }
@@ -1604,6 +1649,14 @@ private fun CollapsibleExternalVlmSection(
             }
         }
     }
+}
+
+@Composable
+private fun liveAudioChannelLabel(channel: LiveAudioChannel): String = when (channel) {
+    LiveAudioChannel.BLUETOOTH_HFP_CALL -> stringResource(R.string.live_audio_channel_hfp)
+    LiveAudioChannel.GLASSES_VDK_TTS -> stringResource(R.string.live_audio_channel_vdk)
+    LiveAudioChannel.BLUETOOTH_MEDIA_A2DP -> stringResource(R.string.live_audio_channel_a2dp)
+    LiveAudioChannel.PHONE_SPEAKER -> stringResource(R.string.live_audio_channel_speaker)
 }
 
 @Composable

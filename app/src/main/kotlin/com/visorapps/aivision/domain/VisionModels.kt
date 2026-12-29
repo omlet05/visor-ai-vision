@@ -63,6 +63,31 @@ enum class SpeechOutputRoute(val wireName: String) {
     }
 }
 
+/**
+ * Audio channel used while the glasses camera is live-streaming (Gemini Live & Astra Local Live),
+ * since Meta glasses firmware mutes Bluetooth A2DP media during `LIVESTREAM` while keeping
+ * Bluetooth HFP/SCO call audio and internal DSP voice active.
+ */
+enum class LiveAudioChannel(val wireName: String) {
+    /** Bluetooth HFP/SCO call channel (bypasses Meta LIVESTREAM A2DP mute; auto-falls back to phone speaker). */
+    BLUETOOTH_HFP_CALL("bluetooth_hfp"),
+
+    /** Glasses built-in internal DSP TTS via Visor VDK (auto-falls back to phone speaker on failure). */
+    GLASSES_VDK_TTS("glasses_vdk_tts"),
+
+    /** Standard Bluetooth A2DP media channel (USAGE_MEDIA). */
+    BLUETOOTH_MEDIA_A2DP("bluetooth_a2dp"),
+
+    /** Explicitly force built-in phone speaker (TYPE_BUILTIN_SPEAKER) even while BT glasses are connected. */
+    PHONE_SPEAKER("phone_speaker");
+
+    companion object {
+        fun fromWireName(name: String?): LiveAudioChannel =
+            entries.firstOrNull { it.wireName.equals(name?.trim(), ignoreCase = true) }
+                ?: BLUETOOTH_HFP_CALL
+    }
+}
+
 enum class LiveAnalysisMode {
     /** 100% on-device offline ML Kit OCR. */
     OCR,
@@ -180,6 +205,7 @@ data class AppSettings(
     val liveIntervalSeconds: Float = DEFAULT_LIVE_INTERVAL_SECONDS,
     val hdOcrVlmFallback: Boolean = true,
     val speechOutputRoute: SpeechOutputRoute = SpeechOutputRoute.AUTO_BLUETOOTH_FIRST,
+    val liveAudioChannel: LiveAudioChannel = LiveAudioChannel.BLUETOOTH_HFP_CALL,
     val phoneTtsFallback: Boolean = true,
     val alwaysSpeakOnPhone: Boolean = false,
     val hapticFeedback: Boolean = true,
@@ -244,6 +270,7 @@ data class VisionRuntimeState(
     val voiceTranslateActive: Boolean = false,
     val livePausedReason: String? = null,
     val audioOutputDeviceName: String? = null,
+    val activeLiveAudioRoute: String? = null,
     val glassesCaptureAudioEnabled: Boolean? = null,
     val captureAudioFeedback: String? = null,
     val captureAudioFeedbackIsError: Boolean = false,

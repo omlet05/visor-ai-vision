@@ -92,6 +92,11 @@ class AppSettingsStore(
         refresh()
     }
 
+    fun setLiveAudioChannel(channel: LiveAudioChannel) {
+        prefs.edit { putString(KEY_LIVE_AUDIO_CHANNEL, channel.wireName) }
+        refresh()
+    }
+
     fun setPhoneTtsFallback(enabled: Boolean) {
         prefs.edit { putBoolean(KEY_PHONE_TTS_FALLBACK, enabled) }
         refresh()
@@ -272,6 +277,9 @@ class AppSettingsStore(
             speechOutputRoute = SpeechOutputRoute.fromWireName(
                 prefs.getString(KEY_SPEECH_OUTPUT_ROUTE, SpeechOutputRoute.AUTO_BLUETOOTH_FIRST.wireName),
             ),
+            liveAudioChannel = LiveAudioChannel.fromWireName(
+                prefs.getString(KEY_LIVE_AUDIO_CHANNEL, LiveAudioChannel.BLUETOOTH_HFP_CALL.wireName),
+            ),
             phoneTtsFallback = prefs.getBoolean(KEY_PHONE_TTS_FALLBACK, true),
             alwaysSpeakOnPhone = prefs.getBoolean(KEY_ALWAYS_PHONE_TTS, false),
             hapticFeedback = prefs.getBoolean(KEY_HAPTIC_FEEDBACK, true),
@@ -330,6 +338,7 @@ class AppSettingsStore(
         const val KEY_LIVE_INTERVAL = "live_interval_sec"
         const val KEY_OCR_VLM_FALLBACK = "hd_ocr_vlm_fallback"
         const val KEY_SPEECH_OUTPUT_ROUTE = "speech_output_route"
+        const val KEY_LIVE_AUDIO_CHANNEL = "live_audio_channel"
         const val KEY_PHONE_TTS_FALLBACK = "phone_tts_fallback"
         const val KEY_ALWAYS_PHONE_TTS = "always_speak_on_phone"
         const val KEY_HAPTIC_FEEDBACK = "haptic_feedback"

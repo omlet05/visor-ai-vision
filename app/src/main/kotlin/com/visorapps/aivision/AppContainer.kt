@@ -14,6 +14,7 @@ import com.visorapps.aivision.engine.ModelManager
 import com.visorapps.aivision.live.GeminiApiProbe
 import com.visorapps.aivision.live.GeminiQuotaStore
 import com.visorapps.aivision.server.OpenAiLocalServer
+import com.visorapps.aivision.speech.CommunicationAudioRouter
 import com.visorapps.aivision.vision.ExternalVlmClient
 import com.visorapps.aivision.vision.OnDeviceOcrEngine
 import com.visorapps.aivision.vision.VisionAnalyzer
@@ -52,6 +53,7 @@ class AppContainer(context: Context) : AutoCloseable {
     val liveTranslator: LiveTranslator = LiveTranslator()
     val geminiQuotaStore: GeminiQuotaStore = GeminiQuotaStore(appContext)
     val geminiApiProbe: GeminiApiProbe = GeminiApiProbe()
+    val communicationAudioRouter: CommunicationAudioRouter = CommunicationAudioRouter(appContext)
     val earconPlayer: EarconPlayer = EarconPlayer(
         initiallyEnabled = settingsStore.current.earconsEnabled,
     )
@@ -78,6 +80,7 @@ class AppContainer(context: Context) : AutoCloseable {
         containerScope.cancel()
         openAiLocalServer.close()
         modelManager.close()
+        communicationAudioRouter.releaseAll()
         earconPlayer.close()
         ocrEngine.close()
         liteRtLmEngine.close()

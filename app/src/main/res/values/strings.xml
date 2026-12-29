@@ -163,6 +163,18 @@
     <string name="label_speech_output_route">Spoken Audio Route</string>
     <string name="speech_route_bluetooth_first">Bluetooth A2DP (Recommended)</string>
     <string name="speech_route_vdk_first">Glasses Built-in Voice (VDK)</string>
+    <string name="label_live_audio_channel">Live Audio Channel</string>
+    <string name="live_audio_channel_desc">Meta glasses mute Bluetooth media during camera Live. Bluetooth Call (HFP) bypasses this mute with automatic phone speaker fallback.</string>
+    <string name="live_audio_channel_hfp">Bluetooth Call (HFP)</string>
+    <string name="live_audio_channel_vdk">Glasses Voice (VDK)</string>
+    <string name="live_audio_channel_a2dp">Bluetooth Media (A2DP)</string>
+    <string name="live_audio_channel_speaker">Phone Speaker</string>
+    <string name="live_route_active_badge">Live audio: %1$s</string>
+    <string name="live_route_hfp">Bluetooth Call (%1$s)</string>
+    <string name="live_route_a2dp">Bluetooth A2DP (%1$s)</string>
+    <string name="live_route_vdk_tts">Glasses Voice (VDK)</string>
+    <string name="live_route_phone_speaker">Phone Speaker</string>
+    <string name="live_route_speaker_fallback">Phone Speaker (fallback)</string>
 
     <!-- Tab 1: Audio Route & Glasses Capture Audio Banner -->
     <string name="section_audio_route">Glasses Audio Output</string>
@@ -171,6 +183,7 @@
     <string name="capture_audio_badge_ok">Audio during video: ON</string>
     <string name="capture_audio_badge_muted">Audio during video: MUTED</string>
     <string name="btn_test_glasses_audio">Test Audio</string>
+    <string name="btn_test_live_audio">Test Live Channel</string>
     <string name="banner_capture_audio_muted_desc">Meta glasses mute Bluetooth audio during Live Vision &amp; Gemini Live unless “Playback while recording” is enabled.</string>
     <string name="banner_capture_audio_manual_hint">Or enable manually in Visor → Settings → Music &amp; Media → Playback while recording.</string>
     <string name="btn_enable_capture_audio">Enable Audio During Video</string>
@@ -484,6 +497,7 @@
     <string name="capture_audio_feedback_not_connected">Glasses not connected to Visor — unfold or power on your glasses, then try again.</string>
     <string name="capture_audio_feedback_read_only">Glasses audio setting is read-only from VDK. Enable “Playback while recording” manually in Visor settings.</string>
     <string name="spoken_audio_test_message">Visor AI Vision audio check active via %1$s.</string>
+    <string name="spoken_live_audio_test_message">Live channel audio test active on %1$s.</string>
     <string name="spoken_gemini_daily_budget_reached">Daily Gemini token budget reached. Switching to Astra Local.</string>
     <string name="spoken_gemini_quota_exceeded_fallback">Google Gemini quota limit reached. Switching to Astra Local.</string>
     <string name="spoken_glasses_not_connected">Your smart glasses are not connected.</string>

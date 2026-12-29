@@ -12,8 +12,9 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
-    <!-- Haptic confirmations for blind and low-vision wearers -->
+    <!-- Haptic confirmations & Bluetooth HFP/SCO communication audio routing during live camera -->
     <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
     <!-- Android 11+ package & service visibility for Visor, AICore, and Android TTS -->
     <queries>

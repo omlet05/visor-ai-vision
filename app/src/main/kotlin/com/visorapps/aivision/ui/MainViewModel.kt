@@ -23,6 +23,7 @@ import com.visorapps.aivision.domain.GestureTrigger
 import com.visorapps.aivision.domain.InferenceStats
 import com.visorapps.aivision.domain.LiteRtState
 import com.visorapps.aivision.domain.LiveAnalysisMode
+import com.visorapps.aivision.domain.LiveAudioChannel
 import com.visorapps.aivision.domain.ModelFileEntry
 import com.visorapps.aivision.domain.ModelPreset
 import com.visorapps.aivision.domain.PhotoAnalysisMode
@@ -320,6 +321,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         AiVisionService.start(appContext, AiVisionService.ACTION_TEST_GLASSES_AUDIO)
     }
 
+    fun testLiveAudioChannel() {
+        AiVisionService.start(appContext, AiVisionService.ACTION_TEST_LIVE_AUDIO)
+    }
+
     // --- Vision & Astra Local Settings ---
 
     fun setAppLanguage(language: AppLanguage) {
@@ -340,6 +345,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setLiveIntervalSeconds(seconds: Float) = container.settingsStore.setLiveIntervalSeconds(seconds)
     fun setHdOcrVlmFallback(enabled: Boolean) = container.settingsStore.setHdOcrVlmFallback(enabled)
     fun setSpeechOutputRoute(route: SpeechOutputRoute) = container.settingsStore.setSpeechOutputRoute(route)
+    fun setLiveAudioChannel(channel: LiveAudioChannel) = container.settingsStore.setLiveAudioChannel(channel)
     fun setPhoneTtsFallback(enabled: Boolean) = container.settingsStore.setPhoneTtsFallback(enabled)
     fun setAlwaysSpeakOnPhone(enabled: Boolean) = container.settingsStore.setAlwaysSpeakOnPhone(enabled)
     fun setHapticFeedback(enabled: Boolean) = container.settingsStore.setHapticFeedback(enabled)

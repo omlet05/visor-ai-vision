@@ -167,6 +167,18 @@
     <string name="label_speech_output_route">Sortie vocale</string>
     <string name="speech_route_bluetooth_first">Bluetooth A2DP (recommandé)</string>
     <string name="speech_route_vdk_first">Voix intégrée lunettes (VDK)</string>
+    <string name="label_live_audio_channel">Canal audio en Live</string>
+    <string name="live_audio_channel_desc">Les lunettes coupent l’audio média Bluetooth pendant la caméra en direct. Bluetooth Appel (HFP) contourne ce blocage avec repli automatique sur le haut-parleur.</string>
+    <string name="live_audio_channel_hfp">Bluetooth Appel (HFP)</string>
+    <string name="live_audio_channel_vdk">Voix lunettes (VDK)</string>
+    <string name="live_audio_channel_a2dp">Bluetooth Média (A2DP)</string>
+    <string name="live_audio_channel_speaker">Haut-parleur Pixel</string>
+    <string name="live_route_active_badge">Audio Live : %1$s</string>
+    <string name="live_route_hfp">Bluetooth Appel (%1$s)</string>
+    <string name="live_route_a2dp">Bluetooth A2DP (%1$s)</string>
+    <string name="live_route_vdk_tts">Voix lunettes (VDK)</string>
+    <string name="live_route_phone_speaker">Haut-parleur téléphone</string>
+    <string name="live_route_speaker_fallback">Haut-parleur téléphone (repli)</string>
 
     <!-- Onglet 1 : Sortie audio et audio pendant la vidéo -->
     <string name="section_audio_route">Sortie audio lunettes</string>
@@ -175,6 +187,7 @@
     <string name="capture_audio_badge_ok">Audio pendant vidéo : ACTIVÉ</string>
     <string name="capture_audio_badge_muted">Audio pendant vidéo : COUPÉ</string>
     <string name="btn_test_glasses_audio">Tester l’audio</string>
+    <string name="btn_test_live_audio">Tester le canal Live</string>
     <string name="banner_capture_audio_muted_desc">Les lunettes coupent l’audio Bluetooth pendant la vision en direct et Gemini Live si « Lecture pendant l’enregistrement » est désactivé.</string>
     <string name="banner_capture_audio_manual_hint">Ou activez-le manuellement dans Visor → Paramètres → Musique et médias → Lecture pendant l’enregistrement.</string>
     <string name="btn_enable_capture_audio">Activer l’audio pendant la vidéo</string>
@@ -495,6 +508,7 @@
     <string name="capture_audio_feedback_not_connected">Lunettes non connectées à Visor — dépliez/allumez vos lunettes puis réessayez.</string>
     <string name="capture_audio_feedback_read_only">Réglage audio en lecture seule via VDK. Activez « Lecture pendant l’enregistrement » manuellement dans Visor.</string>
     <string name="spoken_audio_test_message">Test audio Visor AI Vision actif via %1$s.</string>
+    <string name="spoken_live_audio_test_message">Test du canal audio Live actif sur %1$s.</string>
     <string name="spoken_gemini_daily_budget_reached">Budget journalier de jetons Gemini atteint. Passage à Astra Local.</string>
     <string name="spoken_gemini_quota_exceeded_fallback">Quota Google Gemini atteint. Passage automatique à Astra Local.</string>
     <string name="spoken_glasses_not_connected">Vos lunettes connectées ne sont pas connectées.</string>

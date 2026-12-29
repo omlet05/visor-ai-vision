@@ -2,11 +2,16 @@ package com.visorapps.aivision.live
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
 import android.util.Log
+import com.visorapps.aivision.R
+import com.visorapps.aivision.domain.LiveAudioChannel
+import com.visorapps.aivision.speech.CommunicationAudioRouter
+import com.visorapps.aivision.speech.SpeechOut
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.Condition
@@ -253,6 +258,9 @@ class PcmResampler(
  */
 class LiveAudioPlayout(
     private val context: Context? = null,
+    private val liveAudioChannel: LiveAudioChannel = LiveAudioChannel.BLUETOOTH_HFP_CALL,
+    private val commRouter: CommunicationAudioRouter? = null,
+    private val onActiveRouteChanged: ((String) -> Unit)? = null,
     onPlaybackStateChanged: ((Boolean) -> Unit)? = null,
 ) : AutoCloseable {
 
@@ -269,6 +277,8 @@ class LiveAudioPlayout(
     private val audioManager: AudioManager? =
         context?.applicationContext?.getSystemService(AudioManager::class.java)
     private var activeFocusRequest: AudioFocusRequest? = null
+    private var activeCommLease: CommunicationAudioRouter.RouteLease? = null
+    private var effectiveAudioUsage: Int = AudioAttributes.USAGE_MEDIA
     private var loggedRoutedDevice: Boolean = false
 
     private val queue = ArrayDeque<QueuedChunk>()
@@ -303,7 +313,7 @@ class LiveAudioPlayout(
      * Drops oldest buffered chunks if the queue exceeds [MAX_QUEUED_BYTES] to guarantee bounded memory.
      */
     fun enqueue(pcm24kBytes: ByteArray) {
-        if (closed.get() || pcm24kBytes.size < 2) return
+        if (closed.get() || liveAudioChannel == LiveAudioChannel.GLASSES_VDK_TTS || pcm24kBytes.size < 2) return
         val evenLength = pcm24kBytes.size and 1.inv()
         if (evenLength == 0) return
         val payload = if (evenLength == pcm24kBytes.size) {
@@ -374,6 +384,7 @@ class LiveAudioPlayout(
                 }
             }
             abandonAudioFocusLocked()
+            releaseCommLeaseLocked()
             updateSpeaking(false)
         }
 
@@ -484,53 +495,120 @@ class LiveAudioPlayout(
         }
     }
 
-    private fun ensureTrackPlaying(expectedGeneration: Int): AudioTrack? = synchronized(trackControlLock) {
-        if (closed.get() || expectedGeneration != generation.get()) return null
-        val track = audioTrack ?: createAudioTrack()?.also {
-            audioTrack = it
-            lastPlayedGeneration = Int.MIN_VALUE
-            loggedRoutedDevice = false
-        } ?: return null
-        val generationChanged = lastPlayedGeneration != expectedGeneration
-        if (track.playState != AudioTrack.PLAYSTATE_PLAYING || generationChanged) {
-            try {
-                requestAudioFocusLocked()
-                if (generationChanged) {
-                    if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
-                        track.pause()
+    private fun ensureTrackPlaying(expectedGeneration: Int): AudioTrack? {
+        var announcedRoute: String? = null
+        val track = synchronized(trackControlLock) {
+            if (closed.get() || expectedGeneration != generation.get()) return null
+            if (liveAudioChannel == LiveAudioChannel.GLASSES_VDK_TTS) return null
+
+            val existingOrNew = audioTrack ?: run {
+                val (usage, preferredDevice, routeLabel) = resolveTrackRoutingLocked()
+                effectiveAudioUsage = usage
+                createAudioTrack(usage, preferredDevice)?.also { created ->
+                    audioTrack = created
+                    lastPlayedGeneration = Int.MIN_VALUE
+                    loggedRoutedDevice = false
+                    announcedRoute = routeLabel
+                }
+            } ?: return null
+
+            val generationChanged = lastPlayedGeneration != expectedGeneration
+            if (existingOrNew.playState != AudioTrack.PLAYSTATE_PLAYING || generationChanged) {
+                try {
+                    requestAudioFocusLocked(effectiveAudioUsage)
+                    if (generationChanged) {
+                        if (existingOrNew.playState == AudioTrack.PLAYSTATE_PLAYING) {
+                            existingOrNew.pause()
+                        }
+                        existingOrNew.flush()
                     }
-                    track.flush()
+                    existingOrNew.play()
+                    lastPlayedGeneration = expectedGeneration
+                    if (!loggedRoutedDevice && context != null) {
+                        val routed = runCatching { existingOrNew.routedDevice }.getOrNull()
+                        val desc = routed?.let { "${it.productName} (type=${it.type})" } ?: "default"
+                        Log.i(TAG, "AudioTrack playing (channel=$liveAudioChannel, usage=$effectiveAudioUsage) on routedDevice=$desc")
+                        loggedRoutedDevice = true
+                    }
+                } catch (e: IllegalStateException) {
+                    Log.w(TAG, "AudioTrack.play() failed: ${e.message}")
+                    audioTrack = null
+                    lastPlayedGeneration = Int.MIN_VALUE
+                    loggedRoutedDevice = false
+                    abandonAudioFocusLocked()
+                    runCatching { existingOrNew.release() }
+                    return null
                 }
-                track.play()
-                lastPlayedGeneration = expectedGeneration
-                if (!loggedRoutedDevice && context != null) {
-                    val routed = runCatching { track.routedDevice }.getOrNull()
-                    val desc = routed?.let { "${it.productName} (type=${it.type})" } ?: "default"
-                    Log.i(TAG, "AudioTrack playing on routedDevice=$desc")
-                    loggedRoutedDevice = true
-                }
-            } catch (e: IllegalStateException) {
-                Log.w(TAG, "AudioTrack.play() failed: ${e.message}")
-                audioTrack = null
-                lastPlayedGeneration = Int.MIN_VALUE
-                loggedRoutedDevice = false
-                abandonAudioFocusLocked()
-                runCatching { track.release() }
-                return null
             }
+            updateSpeaking(true)
+            existingOrNew
         }
-        updateSpeaking(true)
-        track
+        announcedRoute?.let { route ->
+            onActiveRouteChanged?.let { cb -> runCatching { cb(route) } }
+        }
+        return track
     }
 
-    private fun requestAudioFocusLocked() {
+    private fun resolveTrackRoutingLocked(): Triple<Int, AudioDeviceInfo?, String> = when (liveAudioChannel) {
+        LiveAudioChannel.BLUETOOTH_HFP_CALL -> {
+            val router = commRouter
+            if (router != null) {
+                val lease = activeCommLease ?: router.acquire(
+                    CommunicationAudioRouter.Target.BLUETOOTH_HFP_WITH_SPEAKER_FALLBACK,
+                ).also { activeCommLease = it }
+                if (lease.routedToBluetooth) {
+                    val label = context?.getString(R.string.live_route_hfp, lease.deviceLabel)
+                        ?: "HFP: ${lease.deviceLabel}"
+                    Triple(AudioAttributes.USAGE_VOICE_COMMUNICATION, lease.actualDevice, label)
+                } else {
+                    // BT SCO unavailable or refused: drop comm mode cleanly and play full-bandwidth
+                    // media audio explicitly on Pixel's built-in speaker instead of muted A2DP.
+                    releaseCommLeaseLocked()
+                    val speaker = CommunicationAudioRouter.findBuiltinSpeaker(audioManager) ?: lease.actualDevice
+                    val label = context?.getString(R.string.live_route_speaker_fallback)
+                        ?: "Phone speaker (fallback)"
+                    Triple(AudioAttributes.USAGE_MEDIA, speaker, label)
+                }
+            } else {
+                val label = context?.getString(R.string.live_route_phone_speaker) ?: "Phone speaker"
+                Triple(AudioAttributes.USAGE_MEDIA, null, label)
+            }
+        }
+
+        LiveAudioChannel.PHONE_SPEAKER -> {
+            releaseCommLeaseLocked()
+            val speaker = CommunicationAudioRouter.findBuiltinSpeaker(audioManager)
+            val label = context?.getString(R.string.live_route_phone_speaker) ?: "Phone speaker"
+            Triple(AudioAttributes.USAGE_MEDIA, speaker, label)
+        }
+
+        LiveAudioChannel.BLUETOOTH_MEDIA_A2DP -> {
+            releaseCommLeaseLocked()
+            val btName = SpeechOut.detectConnectedBluetoothOutput(audioManager)
+                ?.productName?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+            val label = if (btName != null) {
+                context?.getString(R.string.live_route_a2dp, btName) ?: "A2DP: $btName"
+            } else {
+                context?.getString(R.string.live_route_phone_speaker) ?: "Phone speaker"
+            }
+            Triple(AudioAttributes.USAGE_MEDIA, null, label)
+        }
+
+        LiveAudioChannel.GLASSES_VDK_TTS -> {
+            releaseCommLeaseLocked()
+            val label = context?.getString(R.string.live_route_vdk_tts) ?: "Glasses voice (VDK)"
+            Triple(AudioAttributes.USAGE_MEDIA, null, label)
+        }
+    }
+
+    private fun requestAudioFocusLocked(usage: Int) {
         val manager = audioManager ?: return
         if (activeFocusRequest != null) return
         runCatching {
             val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
                 .setAudioAttributes(
                     AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setUsage(usage)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                         .build(),
                 )
@@ -553,7 +631,16 @@ class LiveAudioPlayout(
         runCatching { manager.abandonAudioFocusRequest(req) }
     }
 
-    private fun createAudioTrack(): AudioTrack? {
+    private fun releaseCommLeaseLocked() {
+        val lease = activeCommLease ?: return
+        activeCommLease = null
+        runCatching { lease.release() }
+    }
+
+    private fun createAudioTrack(
+        usage: Int,
+        preferredDevice: AudioDeviceInfo?,
+    ): AudioTrack? {
         val minBuffer = AudioTrack.getMinBufferSize(
             SAMPLE_RATE,
             AudioFormat.CHANNEL_OUT_MONO,
@@ -568,7 +655,7 @@ class LiveAudioPlayout(
             val track = AudioTrack.Builder()
                 .setAudioAttributes(
                     AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setUsage(usage)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                         .build(),
                 )
@@ -586,6 +673,12 @@ class LiveAudioPlayout(
                 runCatching { track.release() }
                 null
             } else {
+                if (preferredDevice != null) {
+                    val ok = runCatching { track.setPreferredDevice(preferredDevice) }.getOrDefault(false)
+                    if (!ok) {
+                        Log.w(TAG, "AudioTrack.setPreferredDevice(${preferredDevice.productName}) returned false")
+                    }
+                }
                 track
             }
         } catch (t: Throwable) {
@@ -601,6 +694,9 @@ class LiveAudioPlayout(
             lastPlayedGeneration = Int.MIN_VALUE
             loggedRoutedDevice = false
             abandonAudioFocusLocked()
+            if (closed.get()) {
+                releaseCommLeaseLocked()
+            }
             existing
         } ?: return
         runCatching {

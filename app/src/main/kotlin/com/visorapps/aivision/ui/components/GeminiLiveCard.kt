@@ -121,6 +121,12 @@ fun GeminiLiveActiveBanner(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            runtime.activeLiveAudioRoute?.let { liveRoute ->
+                MiniTag(
+                    label = stringResource(R.string.live_route_active_badge, liveRoute),
+                    accent = AiVisionColors.AccentCyan,
+                )
+            }
             MiniTag(
                 label = pluralStringResource(R.plurals.gemini_stats_frames, stats.framesSent, stats.framesSent),
                 accent = AiVisionColors.AccentCyan,
