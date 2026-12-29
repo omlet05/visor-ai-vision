@@ -200,6 +200,7 @@
         <item quantity="one">%1$d barge-in</item>
         <item quantity="other">%1$d barge-ins</item>
     </plurals>
+    <string name="gemini_stats_tokens">%1$s tok</string>
     <string name="gemini_transcript_user">You: %1$s</string>
     <string name="gemini_transcript_assistant">Astra: %1$s</string>
     <string name="section_gemini_live_config">Gemini Live (Astra Cloud) Settings</string>
@@ -227,6 +228,49 @@
     <string name="toggle_gemini_search_desc">Allow Gemini Live to look up real-time web facts during conversation.</string>
     <string name="toggle_gemini_barge_in">Instant Barge-In</string>
     <string name="toggle_gemini_barge_in_desc">Interrupt Astra immediately when you start speaking (turn off in noisy environments).</string>
+
+    <!-- Tab 1: Gemini AI Usage, Quota & 2-Step Verification -->
+    <string name="section_gemini_quota">Gemini AI Quota &amp; Usage</string>
+    <string name="gemini_quota_status_429">Quota 429</string>
+    <string name="gemini_quota_status_budget_hit">Budget hit</string>
+    <string name="gemini_quota_status_warn">Near limit</string>
+    <string name="gemini_quota_status_ok">OK</string>
+    <string name="gemini_quota_error_banner">Google quota / rate limit reached at %1$s (429 / RESOURCE_EXHAUSTED)</string>
+    <string name="btn_dismiss_quota_alert">Dismiss alert</string>
+    <string name="gemini_quota_today_label">Today (%1$s)</string>
+    <string name="gemini_quota_total_tokens">%1$s tokens</string>
+    <string name="gemini_quota_in_out_tokens">In %1$s · Out %2$s</string>
+    <plurals name="gemini_quota_sessions">
+        <item quantity="one">%1$d session</item>
+        <item quantity="other">%1$d sessions</item>
+    </plurals>
+    <string name="gemini_quota_duration">Duration: %1$s</string>
+    <string name="gemini_quota_tpm">%1$s TPM (60s)</string>
+    <string name="gemini_quota_month_summary">Month (%1$s): %2$s tokens · %3$s</string>
+    <string name="gemini_quota_budget_state_cd">%1$d%% of daily budget used, %2$s tokens remaining</string>
+    <string name="gemini_quota_budget_used">%1$s / %2$s (%3$d%%)</string>
+    <string name="gemini_quota_budget_remaining">%1$s left</string>
+    <string name="label_gemini_daily_budget">Daily Token Budget</string>
+    <string name="gemini_budget_unlimited">Unlimited</string>
+    <string name="toggle_gemini_budget_fallback">Auto-Fallback on Daily Budget</string>
+    <string name="toggle_gemini_budget_fallback_desc">Automatically switch from Gemini Live to Astra Local once the daily token budget is reached.</string>
+    <string name="btn_test_gemini_ai">Test Gemini AI</string>
+    <string name="btn_testing_gemini_ai">Testing Gemini AI…</string>
+    <string name="btn_open_ai_studio_quotas">Google AI Studio (Quotas)</string>
+    <string name="btn_reset_gemini_usage">Reset Counters</string>
+    <string name="gemini_quota_google_api_note">Note: Google’s API does not expose remaining tier balance directly; this tracker counts real Gemini Live token usage &amp; 429 alerts locally.</string>
+    <string name="gemini_probe_checking">Verifying API key, Live models &amp; WebSocket handshake…</string>
+    <plurals name="gemini_probe_valid_live_ok">
+        <item quantity="one">Gemini Live ready (%1$s · %2$d ms · %3$d Live model)</item>
+        <item quantity="other">Gemini Live ready (%1$s · %2$d ms · %3$d Live models)</item>
+    </plurals>
+    <plurals name="gemini_probe_valid_handshake_warn">
+        <item quantity="one">API key valid (%1$d Live model), but %2$s handshake failed: %3$s</item>
+        <item quantity="other">API key valid (%1$d Live models), but %2$s handshake failed: %3$s</item>
+    </plurals>
+    <string name="gemini_probe_quota_exceeded">Google quota exceeded (429): %1$s</string>
+    <string name="gemini_probe_invalid_key">Invalid Gemini API key (HTTP %1$d). Check your key in Google AI Studio.</string>
+    <string name="gemini_probe_error">Gemini test failed: %1$s</string>
 
     <!-- Tab 1: Glasses Controls & Audio -->
     <string name="section_hands_free">Glasses Controls &amp; Audio</string>
@@ -437,7 +481,11 @@
     <string name="spoken_scope_settings_missing">Glasses Settings permission is missing in Visor. Tap Grant Visor Settings to enable audio during live video.</string>
     <string name="spoken_capture_audio_enabled">Audio playback during live video is now enabled on your glasses.</string>
     <string name="spoken_capture_audio_failed">Could not update glasses audio settings automatically. Enable Playback while recording in Visor settings.</string>
+    <string name="capture_audio_feedback_not_connected">Glasses not connected to Visor — unfold or power on your glasses, then try again.</string>
+    <string name="capture_audio_feedback_read_only">Glasses audio setting is read-only from VDK. Enable “Playback while recording” manually in Visor settings.</string>
     <string name="spoken_audio_test_message">Visor AI Vision audio check active via %1$s.</string>
+    <string name="spoken_gemini_daily_budget_reached">Daily Gemini token budget reached. Switching to Astra Local.</string>
+    <string name="spoken_gemini_quota_exceeded_fallback">Google Gemini quota limit reached. Switching to Astra Local.</string>
     <string name="spoken_glasses_not_connected">Your smart glasses are not connected.</string>
     <string name="spoken_live_started_ocr">Real-time offline text reading started.</string>
     <string name="spoken_live_started_vlm">Real-time visual AI guidance started.</string>

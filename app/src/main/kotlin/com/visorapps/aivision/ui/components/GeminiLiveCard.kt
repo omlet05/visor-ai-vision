@@ -21,11 +21,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -65,7 +67,9 @@ import com.visorapps.aivision.live.GeminiLiveConfig
 import com.visorapps.aivision.live.GeminiLivePersona
 import com.visorapps.aivision.live.GeminiLiveState
 import com.visorapps.aivision.live.GeminiLiveVoice
+import com.visorapps.aivision.live.GeminiQuotaStore
 import com.visorapps.aivision.ui.GeminiKeyFeedbackState
+import com.visorapps.aivision.ui.GeminiProbeState
 import com.visorapps.aivision.ui.theme.AccessibleCard
 import com.visorapps.aivision.ui.theme.AccessibleSwitchRow
 import com.visorapps.aivision.ui.theme.AiVisionColors
@@ -129,6 +133,15 @@ fun GeminiLiveActiveBanner(
                 label = pluralStringResource(R.plurals.gemini_stats_audio_rx, stats.audioChunksReceived, stats.audioChunksReceived),
                 accent = AiVisionColors.AccentGold,
             )
+            if (stats.sessionTotalTokens > 0L) {
+                MiniTag(
+                    label = stringResource(
+                        R.string.gemini_stats_tokens,
+                        GeminiQuotaStore.formatCompactTokens(stats.sessionTotalTokens),
+                    ),
+                    accent = AiVisionColors.AccentCyan,
+                )
+            }
             if (stats.bargeInCount > 0) {
                 MiniTag(
                     label = pluralStringResource(R.plurals.gemini_stats_barge_in, stats.bargeInCount, stats.bargeInCount),
@@ -189,8 +202,10 @@ fun GeminiLiveActiveBanner(
 fun GeminiLiveConfigCard(
     settings: AppSettings,
     keyFeedback: GeminiKeyFeedbackState,
+    probeState: GeminiProbeState,
     onSaveApiKey: (String) -> Unit,
     onClearApiKey: () -> Unit,
+    onTestGeminiAi: () -> Unit,
     onSelectModel: (String) -> Unit,
     onSelectVoice: (String) -> Unit,
     onSelectPersona: (GeminiLivePersona) -> Unit,
@@ -328,6 +343,38 @@ fun GeminiLiveConfigCard(
                 }
 
                 if (settings.hasGeminiLiveApiKey) {
+                    val checking = probeState is GeminiProbeState.Checking
+                    OutlinedButton(
+                        onClick = onTestGeminiAi,
+                        enabled = !checking,
+                        border = BorderStroke(1.5.dp, AiVisionColors.AccentCyan),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.heightIn(min = 52.dp),
+                    ) {
+                        if (checking) {
+                            CircularProgressIndicator(
+                                color = AiVisionColors.AccentCyan,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.NetworkCheck,
+                                contentDescription = null,
+                                tint = AiVisionColors.AccentCyan,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(
+                                if (checking) R.string.btn_testing_gemini_ai else R.string.btn_test_gemini_ai,
+                            ),
+                            color = AiVisionColors.AccentCyan,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+
                     OutlinedButton(
                         onClick = {
                             apiKeyDraft = ""
@@ -340,6 +387,10 @@ fun GeminiLiveConfigCard(
                         Text(stringResource(R.string.btn_clear_api_key), color = AiVisionColors.AccentDanger)
                     }
                 }
+            }
+
+            if (settings.hasGeminiLiveApiKey) {
+                GeminiProbeFeedbackBanner(probeState = probeState)
             }
 
             val keyNotice = when (keyFeedback) {

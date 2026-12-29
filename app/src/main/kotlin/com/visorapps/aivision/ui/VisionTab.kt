@@ -100,6 +100,7 @@ import com.visorapps.aivision.live.GeminiLiveState
 import com.visorapps.aivision.ui.components.AstraSettingsCard
 import com.visorapps.aivision.ui.components.GeminiLiveActiveBanner
 import com.visorapps.aivision.ui.components.GeminiLiveConfigCard
+import com.visorapps.aivision.ui.components.GeminiQuotaCard
 import com.visorapps.aivision.ui.components.VisualMemoryCard
 import com.visorapps.aivision.ui.components.scopeDisplayName
 import com.visorapps.aivision.ui.theme.AccessibleCard
@@ -147,6 +148,11 @@ fun VisionTab(
     onTargetLanguageChange: (TargetLanguage) -> Unit,
     onSaveGeminiApiKey: (String) -> Unit,
     onClearGeminiApiKey: () -> Unit,
+    onVerifyGeminiApiKey: () -> Unit,
+    onSelectGeminiDailyBudget: (Long) -> Unit,
+    onGeminiAutoFallbackBudgetToggle: (Boolean) -> Unit,
+    onResetGeminiUsage: () -> Unit,
+    onDismissGeminiQuotaError: () -> Unit,
     onSelectGeminiModel: (String) -> Unit,
     onSelectGeminiVoice: (String) -> Unit,
     onSelectGeminiPersona: (GeminiLivePersona) -> Unit,
@@ -293,14 +299,30 @@ fun VisionTab(
             GeminiLiveConfigCard(
                 settings = uiState.settings,
                 keyFeedback = uiState.geminiKeyFeedback,
+                probeState = uiState.geminiProbeState,
                 onSaveApiKey = onSaveGeminiApiKey,
                 onClearApiKey = onClearGeminiApiKey,
+                onTestGeminiAi = onVerifyGeminiApiKey,
                 onSelectModel = onSelectGeminiModel,
                 onSelectVoice = onSelectGeminiVoice,
                 onSelectPersona = onSelectGeminiPersona,
                 onVisionToggle = onGeminiVisionToggle,
                 onGoogleSearchToggle = onGeminiSearchToggle,
                 onBargeInToggle = onGeminiBargeInToggle,
+            )
+        }
+
+        // 7b. Gemini AI Usage & Quota Card
+        item(key = "gemini_quota") {
+            GeminiQuotaCard(
+                settings = uiState.settings,
+                quota = uiState.geminiQuota,
+                probeState = uiState.geminiProbeState,
+                onVerifyApiKey = onVerifyGeminiApiKey,
+                onSelectDailyBudget = onSelectGeminiDailyBudget,
+                onAutoFallbackBudgetToggle = onGeminiAutoFallbackBudgetToggle,
+                onResetUsage = onResetGeminiUsage,
+                onDismissQuotaError = onDismissGeminiQuotaError,
             )
         }
 
@@ -690,6 +712,16 @@ private fun AudioRouteAndCaptureCard(
                     )
                 }
             }
+        }
+
+        runtime.captureAudioFeedback?.let { feedback ->
+            Text(
+                text = feedback,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = if (runtime.captureAudioFeedbackIsError) AiVisionColors.AccentDanger else AiVisionColors.AccentGreen,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
         }
     }
 }

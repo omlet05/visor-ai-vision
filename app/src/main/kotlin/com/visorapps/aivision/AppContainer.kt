@@ -11,6 +11,8 @@ import com.visorapps.aivision.engine.AiCoreEngine
 import com.visorapps.aivision.engine.HybridRouter
 import com.visorapps.aivision.engine.LiteRtLmEngine
 import com.visorapps.aivision.engine.ModelManager
+import com.visorapps.aivision.live.GeminiApiProbe
+import com.visorapps.aivision.live.GeminiQuotaStore
 import com.visorapps.aivision.server.OpenAiLocalServer
 import com.visorapps.aivision.vision.ExternalVlmClient
 import com.visorapps.aivision.vision.OnDeviceOcrEngine
@@ -48,6 +50,8 @@ class AppContainer(context: Context) : AutoCloseable {
 
     val visualMemoryStore: VisualMemoryStore = VisualMemoryStore()
     val liveTranslator: LiveTranslator = LiveTranslator()
+    val geminiQuotaStore: GeminiQuotaStore = GeminiQuotaStore(appContext)
+    val geminiApiProbe: GeminiApiProbe = GeminiApiProbe()
     val earconPlayer: EarconPlayer = EarconPlayer(
         initiallyEnabled = settingsStore.current.earconsEnabled,
     )

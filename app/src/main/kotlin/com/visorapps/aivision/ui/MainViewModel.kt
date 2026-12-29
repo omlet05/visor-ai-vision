@@ -34,6 +34,8 @@ import com.visorapps.aivision.domain.TransferState
 import com.visorapps.aivision.domain.VisionRuntimeState
 import com.visorapps.aivision.domain.VisorConnectionState
 import com.visorapps.aivision.live.GeminiLivePersona
+import com.visorapps.aivision.live.GeminiProbeResult
+import com.visorapps.aivision.live.GeminiQuotaSnapshot
 import com.visorapps.aivision.service.AiVisionService
 import com.visorapps.aivision.speech.SpeechOut
 import com.visorapps.aivision.vision.ConnectionTestResult
@@ -67,6 +69,23 @@ sealed interface GeminiKeyFeedbackState {
     data object Cleared : GeminiKeyFeedbackState
 }
 
+sealed interface GeminiProbeState {
+    data object Idle : GeminiProbeState
+    data object Checking : GeminiProbeState
+    data class Valid(
+        val totalModels: Int,
+        val liveModels: List<String>,
+        val hasConfiguredModel: Boolean,
+        val configuredModel: String,
+        val handshakeOk: Boolean,
+        val handshakeLatencyMs: Long?,
+        val handshakeDetail: String?,
+    ) : GeminiProbeState
+    data class QuotaExceeded(val detail: String) : GeminiProbeState
+    data class InvalidKey(val httpCode: Int) : GeminiProbeState
+    data class Error(val reason: String) : GeminiProbeState
+}
+
 data class MainUiState(
     val runtime: VisionRuntimeState = VisionRuntimeState(),
     val settings: AppSettings = AppSettings(),
@@ -81,6 +100,8 @@ data class MainUiState(
     val quickTest: QuickTestState = QuickTestState(),
     val externalVlmFeedback: ExternalVlmFeedbackState = ExternalVlmFeedbackState.Idle,
     val geminiKeyFeedback: GeminiKeyFeedbackState = GeminiKeyFeedbackState.Idle,
+    val geminiQuota: GeminiQuotaSnapshot = GeminiQuotaSnapshot(dayKey = "", monthKey = ""),
+    val geminiProbeState: GeminiProbeState = GeminiProbeState.Idle,
 )
 
 private data class EngineSnapshot(
@@ -100,6 +121,8 @@ private data class UiTransientSnapshot(
     val quickTest: QuickTestState,
     val externalVlmFeedback: ExternalVlmFeedbackState,
     val geminiKeyFeedback: GeminiKeyFeedbackState,
+    val geminiQuota: GeminiQuotaSnapshot,
+    val geminiProbeState: GeminiProbeState,
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -110,7 +133,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val quickTestState = MutableStateFlow(QuickTestState())
     private val externalVlmFeedback = MutableStateFlow<ExternalVlmFeedbackState>(ExternalVlmFeedbackState.Idle)
     private val geminiKeyFeedback = MutableStateFlow<GeminiKeyFeedbackState>(GeminiKeyFeedbackState.Idle)
+    private val geminiProbeState = MutableStateFlow<GeminiProbeState>(GeminiProbeState.Idle)
     private var quickTestJob: Job? = null
+    private var geminiProbeJob: Job? = null
 
     private val engineFlow = combine(
         container.openAiLocalServer.state,
@@ -133,8 +158,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         quickTestState,
         externalVlmFeedback,
         geminiKeyFeedback,
-    ) { quickTest, extFeedback, geminiFeedback ->
-        UiTransientSnapshot(quickTest, extFeedback, geminiFeedback)
+        container.geminiQuotaStore.snapshot,
+        geminiProbeState,
+    ) { quickTest, extFeedback, geminiFeedback, quota, probe ->
+        UiTransientSnapshot(quickTest, extFeedback, geminiFeedback, quota, probe)
     }
 
     val uiState: StateFlow<MainUiState> = combine(
@@ -158,6 +185,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             quickTest = transient.quickTest,
             externalVlmFeedback = transient.externalVlmFeedback,
             geminiKeyFeedback = transient.geminiKeyFeedback,
+            geminiQuota = transient.geminiQuota,
+            geminiProbeState = transient.geminiProbeState,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -166,6 +195,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             runtime = container.stateHolder.current,
             settings = container.settingsStore.current,
             presets = container.modelManager.presets,
+            geminiQuota = container.geminiQuotaStore.current,
         ),
     )
 
@@ -175,6 +205,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshAll() {
         container.hybridRouter.refreshScreenState()
+        container.geminiQuotaStore.refresh()
         val installed = Visor.isInstalled(appContext)
         val btAudioName = SpeechOut.detectConnectedBluetoothOutput(
             appContext.getSystemService(AudioManager::class.java),
@@ -338,11 +369,69 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (clean.isEmpty()) return
         container.settingsStore.setGeminiLiveApiKey(clean)
         geminiKeyFeedback.value = GeminiKeyFeedbackState.Saved
+        geminiProbeState.value = GeminiProbeState.Idle
     }
 
     fun clearGeminiLiveApiKey() {
+        geminiProbeJob?.cancel()
         container.settingsStore.clearGeminiLiveApiKey()
         geminiKeyFeedback.value = GeminiKeyFeedbackState.Cleared
+        geminiProbeState.value = GeminiProbeState.Idle
+    }
+
+    fun verifyGeminiApiKey() {
+        geminiProbeJob?.cancel()
+        geminiProbeJob = viewModelScope.launch {
+            val apiKey = container.settingsStore.loadGeminiLiveApiKey().orEmpty().trim()
+            if (apiKey.isEmpty()) {
+                geminiProbeState.value = GeminiProbeState.Error("Gemini API key is missing")
+                return@launch
+            }
+            val model = container.settingsStore.current.geminiLiveModel
+            geminiProbeState.value = GeminiProbeState.Checking
+            when (val result = container.geminiApiProbe.verifyApiKey(apiKey, model)) {
+                is GeminiProbeResult.Valid -> {
+                    if (result.handshakeOk) {
+                        container.geminiQuotaStore.clearQuotaError()
+                    }
+                    geminiProbeState.value = GeminiProbeState.Valid(
+                        totalModels = result.totalModels,
+                        liveModels = result.liveModels,
+                        hasConfiguredModel = result.hasConfiguredModel,
+                        configuredModel = model,
+                        handshakeOk = result.handshakeOk,
+                        handshakeLatencyMs = result.handshakeLatencyMs,
+                        handshakeDetail = result.handshakeDetail,
+                    )
+                }
+                is GeminiProbeResult.QuotaExceeded -> {
+                    container.geminiQuotaStore.recordQuotaError(result.detail)
+                    geminiProbeState.value = GeminiProbeState.QuotaExceeded(result.detail)
+                }
+                is GeminiProbeResult.InvalidKey -> {
+                    geminiProbeState.value = GeminiProbeState.InvalidKey(result.httpCode)
+                }
+                is GeminiProbeResult.Error -> {
+                    geminiProbeState.value = GeminiProbeState.Error(result.reason)
+                }
+            }
+        }
+    }
+
+    fun setGeminiDailyTokenBudget(tokens: Long) {
+        container.geminiQuotaStore.setDailyTokenBudget(tokens)
+    }
+
+    fun setGeminiAutoFallbackOnBudget(enabled: Boolean) {
+        container.geminiQuotaStore.setAutoFallbackOnDailyBudget(enabled)
+    }
+
+    fun resetGeminiUsageCounters() {
+        container.geminiQuotaStore.resetUsageCounters()
+    }
+
+    fun dismissGeminiQuotaError() {
+        container.geminiQuotaStore.clearQuotaError()
     }
 
     // --- Optional External VLM Override ---

@@ -31,6 +31,7 @@ import com.macedonga.visor.kit.VoiceLaunch
 import com.macedonga.visor.kit.protocol.ErrorCode
 import com.macedonga.visor.kit.protocol.GlassesInput
 import com.macedonga.visor.kit.protocol.GlassesStatus
+import com.macedonga.visor.kit.protocol.Link
 import com.macedonga.visor.kit.protocol.LiveConfig
 import com.macedonga.visor.kit.protocol.LiveQuality
 import com.macedonga.visor.kit.protocol.Scope
@@ -755,22 +756,35 @@ class AiVisionService : Service() {
             }
     }
 
+    private enum class CaptureAudioResult {
+        ENABLED,
+        NOT_CONNECTED,
+        READ_ONLY,
+        FAILED,
+    }
+
     /**
      * Meta smart glasses mute Bluetooth A2DP during live video unless `music_concurrency_enabled`
      * / `audio_playback_during_capture_enabled` are true. When [Scope.SETTINGS] is granted, checks
      * and enables both writable settings so Live Vision and Gemini Live remain audible in glasses.
      */
-    private suspend fun ensureGlassesCaptureAudioAllowed(visor: Visor): Boolean {
+    private suspend fun ensureGlassesCaptureAudioAllowed(visor: Visor): CaptureAudioResult {
         if (Scope.SETTINGS !in container.stateHolder.current.grantedScopes) {
             container.stateHolder.update { it.copy(glassesCaptureAudioEnabled = null) }
-            return false
+            return CaptureAudioResult.FAILED
         }
+        var sawNotConnected = false
+        var sawAnySetting = false
+        var sawWritableSetting = false
+        var sawWriteError = false
+
         for (key in CAPTURE_AUDIO_SETTING_KEYS) {
             val current = try {
                 visor.settings.get(key)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: KitException) {
+                if (e.code == ErrorCode.NOT_CONNECTED) sawNotConnected = true
                 Log.w(TAG, "settings.get($key) failed: code=${e.code.id}, reason=${e.reason}")
                 null
             } catch (e: Exception) {
@@ -778,7 +792,11 @@ class AiVisionService : Service() {
                 null
             } ?: continue
 
+            sawAnySetting = true
             val isTrue = current.value?.equals("true", ignoreCase = true) == true
+            if (current.writable) {
+                sawWritableSetting = true
+            }
             if (!isTrue && current.writable) {
                 try {
                     visor.settings.set(key, true)
@@ -786,13 +804,25 @@ class AiVisionService : Service() {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: KitException) {
+                    if (e.code == ErrorCode.NOT_CONNECTED) sawNotConnected = true
+                    sawWriteError = true
                     Log.w(TAG, "settings.set($key, true) failed: code=${e.code.id}, reason=${e.reason}")
                 } catch (e: Exception) {
+                    sawWriteError = true
                     Log.w(TAG, "settings.set($key, true) failed: ${e.javaClass.simpleName}")
                 }
             }
         }
-        return readGlassesCaptureAudioState(visor) == true
+
+        if (sawNotConnected) {
+            return CaptureAudioResult.NOT_CONNECTED
+        }
+        val stateAfter = readGlassesCaptureAudioState(visor)
+        return when {
+            stateAfter == true -> CaptureAudioResult.ENABLED
+            sawAnySetting && !sawWritableSetting && !sawWriteError -> CaptureAudioResult.READ_ONLY
+            else -> CaptureAudioResult.FAILED
+        }
     }
 
     private suspend fun handleEnableCaptureAudioAction() {
@@ -802,6 +832,9 @@ class AiVisionService : Service() {
         if (visor == null) {
             val msg = getString(R.string.spoken_visor_missing)
             container.earconPlayer.play(Earcon.ALERT)
+            container.stateHolder.update {
+                it.copy(captureAudioFeedback = msg, captureAudioFeedbackIsError = true)
+            }
             container.stateHolder.recordAnnouncement(msg, AnalysisSource.SYSTEM, addToHistory = false)
             if (!isGeminiLiveSessionActive()) speechOut.speak(null, msg, settings)
             return
@@ -809,19 +842,37 @@ class AiVisionService : Service() {
         if (Scope.SETTINGS !in container.stateHolder.current.grantedScopes) {
             val msg = getString(R.string.spoken_scope_settings_missing)
             container.earconPlayer.play(Earcon.ALERT)
+            container.stateHolder.update {
+                it.copy(captureAudioFeedback = msg, captureAudioFeedbackIsError = true)
+            }
             container.stateHolder.recordAnnouncement(msg, AnalysisSource.SYSTEM, addToHistory = false)
             if (!isGeminiLiveSessionActive()) speechOut.speak(visor, msg, settings)
             return
         }
-        val enabled = withTimeoutOrNull(SETTINGS_RPC_TIMEOUT_MS) {
+        val outcome = withTimeoutOrNull(SETTINGS_RPC_TIMEOUT_MS) {
             ensureGlassesCaptureAudioAllowed(visor)
-        } == true
-        val msg = if (enabled) {
-            container.earconPlayer.play(Earcon.CAPTURE)
-            getString(R.string.spoken_capture_audio_enabled)
-        } else {
-            container.earconPlayer.play(Earcon.ALERT)
-            getString(R.string.spoken_capture_audio_failed)
+        } ?: CaptureAudioResult.FAILED
+
+        val (msg, isError) = when (outcome) {
+            CaptureAudioResult.ENABLED -> {
+                container.earconPlayer.play(Earcon.CAPTURE)
+                getString(R.string.spoken_capture_audio_enabled) to false
+            }
+            CaptureAudioResult.NOT_CONNECTED -> {
+                container.earconPlayer.play(Earcon.ALERT)
+                getString(R.string.capture_audio_feedback_not_connected) to true
+            }
+            CaptureAudioResult.READ_ONLY -> {
+                container.earconPlayer.play(Earcon.ALERT)
+                getString(R.string.capture_audio_feedback_read_only) to true
+            }
+            CaptureAudioResult.FAILED -> {
+                container.earconPlayer.play(Earcon.ALERT)
+                getString(R.string.spoken_capture_audio_failed) to true
+            }
+        }
+        container.stateHolder.update {
+            it.copy(captureAudioFeedback = msg, captureAudioFeedbackIsError = isError)
         }
         container.stateHolder.recordAnnouncement(msg, AnalysisSource.SYSTEM, addToHistory = false)
         if (!isGeminiLiveSessionActive()) {
@@ -841,11 +892,15 @@ class AiVisionService : Service() {
     }
 
     private suspend fun collectGlassesStatus(visor: Visor) {
+        var previousLink: Link? = container.stateHolder.current.glasses?.link
         visor.glasses.status
             .catch { e ->
                 Log.w(TAG, "glasses.status stream ended: ${(e as? KitException)?.code ?: e.javaClass.simpleName}")
             }
             .collect { status ->
+                val reconnectedToGlasses = previousLink != Link.CONNECTED && status.link == Link.CONNECTED
+                previousLink = status.link
+
                 // Privacy: NEVER copy, store, or log status.serial.
                 val displayName = status.name?.takeIf { it.isNotBlank() }
                     ?: status.model?.takeIf { it.isNotBlank() }
@@ -863,6 +918,25 @@ class AiVisionService : Service() {
                             throttling = status.throttling,
                         ),
                     )
+                }
+                if (reconnectedToGlasses) {
+                    refreshAudioOutputRouteState()
+                    val runtime = container.stateHolder.current
+                    if (Scope.SETTINGS in runtime.grantedScopes && runtime.glassesCaptureAudioEnabled != true) {
+                        serviceScope.launch {
+                            val result = withTimeoutOrNull(SETTINGS_RPC_TIMEOUT_MS) {
+                                ensureGlassesCaptureAudioAllowed(visor)
+                            }
+                            if (result == CaptureAudioResult.ENABLED) {
+                                container.stateHolder.update {
+                                    it.copy(
+                                        captureAudioFeedback = getString(R.string.spoken_capture_audio_enabled),
+                                        captureAudioFeedbackIsError = false,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
                 enforceXrGuardrailIfNeeded(status)
             }
@@ -1880,6 +1954,18 @@ class AiVisionService : Service() {
         val settings = container.settingsStore.current
         if (!checkXrGuardrailBeforeStart(settings)) return
 
+        val quotaSnapshot = container.geminiQuotaStore.refresh()
+        if (quotaSnapshot.autoFallbackOnDailyBudget && quotaSnapshot.isDailyBudgetExceeded) {
+            val fallbackMode = pickLocalFallbackMode()
+            val msg = getString(R.string.spoken_gemini_daily_budget_reached)
+            container.earconPlayer.play(Earcon.ALERT)
+            speechOut.cueError(settings.hapticFeedback)
+            container.stateHolder.recordAnnouncement(msg, AnalysisSource.SYSTEM, addToHistory = false)
+            speechOut.speak(visorFlow.value, msg, settings)
+            startLiveVisionUnlocked(announceStart = false, overrideMode = fallbackMode)
+            return
+        }
+
         val apiKey = container.settingsStore.loadGeminiLiveApiKey().orEmpty().trim()
         if (apiKey.isEmpty()) {
             val msg = getString(R.string.spoken_gemini_live_no_api_key)
@@ -1998,7 +2084,11 @@ class AiVisionService : Service() {
         )
 
         val fallbackRequested = AtomicBoolean(false)
+        val quotaExceededHit = AtomicBoolean(false)
+        val budgetExceededHit = AtomicBoolean(false)
         val backendTag = "Gemini Live (${liveConfig.model})"
+        var sessionStartedRecorded = false
+        var lastDurationFlushElapsedMs = 0L
 
         val client = GeminiLiveClient(
             config = liveConfig,
@@ -2043,11 +2133,41 @@ class AiVisionService : Service() {
                     container.earconPlayer.play(Earcon.BARGE_IN)
                 }
             },
+            onUsageReported = { promptDelta, responseDelta, _, totalDelta ->
+                val updatedQuota = container.geminiQuotaStore.recordTokens(
+                    promptDelta = promptDelta,
+                    responseDelta = responseDelta,
+                    totalDelta = totalDelta,
+                )
+                if (updatedQuota.autoFallbackOnDailyBudget &&
+                    updatedQuota.isDailyBudgetExceeded &&
+                    !geminiStoppedByUser.get() &&
+                    fallbackRequested.compareAndSet(false, true)
+                ) {
+                    budgetExceededHit.set(true)
+                    Log.i(TAG, "Gemini Live daily token budget reached; falling back to Astra Local")
+                    fallbackJob = serviceScope.launch {
+                        triggerGeminiLiveFallbackToAstraLocal(
+                            customMessage = getString(R.string.spoken_gemini_daily_budget_reached),
+                        )
+                    }
+                }
+            },
+            onQuotaExceeded = { reason ->
+                quotaExceededHit.set(true)
+                container.geminiQuotaStore.recordQuotaError(reason)
+                Log.w(TAG, "Gemini Live quota/rate limit exceeded: $reason")
+            },
             onSessionFallbackNeeded = { reason ->
                 if (!geminiStoppedByUser.get() && fallbackRequested.compareAndSet(false, true)) {
                     Log.w(TAG, "Gemini Live fallback requested: $reason")
+                    val customMsg = when {
+                        budgetExceededHit.get() -> getString(R.string.spoken_gemini_daily_budget_reached)
+                        quotaExceededHit.get() -> getString(R.string.spoken_gemini_quota_exceeded_fallback)
+                        else -> null
+                    }
                     fallbackJob = serviceScope.launch {
-                        triggerGeminiLiveFallbackToAstraLocal()
+                        triggerGeminiLiveFallbackToAstraLocal(customMessage = customMsg)
                     }
                 }
             },
@@ -2064,9 +2184,9 @@ class AiVisionService : Service() {
             coroutineScope {
                 val sessionScope = this
 
-                // Mirror Gemini Live state, live transcripts, and telemetry into VisionRuntimeState.
+                // Mirror Gemini Live state, live transcripts, telemetry, and duration into state/quota.
                 // Cancelled explicitly in finally so a clean visor.camera.live() EOF never hangs coroutineScope.
-                val mirrorJobs = listOf(
+                val mirrorJobs = mutableListOf(
                     launch {
                         client.state.collect { state ->
                             container.stateHolder.update { it.copy(geminiLiveState = state) }
@@ -2086,6 +2206,22 @@ class AiVisionService : Service() {
 
                 try {
                     client.start()
+                    sessionStartedRecorded = true
+                    lastDurationFlushElapsedMs = SystemClock.elapsedRealtime()
+                    container.geminiQuotaStore.recordSessionStarted()
+                    mirrorJobs.add(
+                        launch {
+                            while (isActive) {
+                                delay(GEMINI_DURATION_FLUSH_INTERVAL_MS)
+                                val nowElapsed = SystemClock.elapsedRealtime()
+                                val deltaSec = ((nowElapsed - lastDurationFlushElapsedMs) / 1_000L).coerceAtLeast(0L)
+                                if (deltaSec > 0L) {
+                                    lastDurationFlushElapsedMs = nowElapsed
+                                    container.geminiQuotaStore.recordSessionDurationSeconds(deltaSec)
+                                }
+                            }
+                        },
+                    )
 
                     LiveVideoDecoder { image, _ ->
                         if (!liveConfig.enableVision) return@LiveVideoDecoder
@@ -2146,9 +2282,20 @@ class AiVisionService : Service() {
         } catch (e: Exception) {
             Log.w(TAG, "Gemini Live session ended: ${e.javaClass.simpleName}")
             if (!geminiStoppedByUser.get() && fallbackRequested.compareAndSet(false, true)) {
-                fallbackJob = serviceScope.launch { triggerGeminiLiveFallbackToAstraLocal() }
+                val customMsg = when {
+                    budgetExceededHit.get() -> getString(R.string.spoken_gemini_daily_budget_reached)
+                    quotaExceededHit.get() -> getString(R.string.spoken_gemini_quota_exceeded_fallback)
+                    else -> null
+                }
+                fallbackJob = serviceScope.launch { triggerGeminiLiveFallbackToAstraLocal(customMessage = customMsg) }
             }
         } finally {
+            if (sessionStartedRecorded && lastDurationFlushElapsedMs > 0L) {
+                val remainingSec = ((SystemClock.elapsedRealtime() - lastDurationFlushElapsedMs) / 1_000L).coerceAtLeast(0L)
+                if (remainingSec > 0L) {
+                    container.geminiQuotaStore.recordSessionDurationSeconds(remainingSec)
+                }
+            }
             activeGeminiClient.compareAndSet(client, null)
             runCatching { client.close() }
             if (geminiLiveJob === myJob) {
@@ -2170,7 +2317,9 @@ class AiVisionService : Service() {
         }
     }
 
-    private suspend fun triggerGeminiLiveFallbackToAstraLocal() = liveLifecycleMutex.withLock {
+    private suspend fun triggerGeminiLiveFallbackToAstraLocal(
+        customMessage: String? = null,
+    ) = liveLifecycleMutex.withLock {
         val currentFallback = currentCoroutineContext()[Job]
         try {
             if (geminiStoppedByUser.get()) return@withLock
@@ -2180,7 +2329,7 @@ class AiVisionService : Service() {
             speechOut.cueError(settings.hapticFeedback)
 
             val fallbackMode = pickLocalFallbackMode()
-            val msg = if (fallbackMode == LiveAnalysisMode.HYBRID_VLM) {
+            val msg = customMessage ?: if (fallbackMode == LiveAnalysisMode.HYBRID_VLM) {
                 getString(R.string.spoken_gemini_live_fallback_hybrid)
             } else {
                 getString(R.string.spoken_gemini_live_fallback_ocr)
@@ -2530,6 +2679,7 @@ class AiVisionService : Service() {
         private const val GEMINI_VIDEO_MAX_DIM = 640
         private const val GEMINI_VIDEO_JPEG_QUALITY = 75
         private const val GEMINI_VIDEO_ENCODE_INTERVAL_MS = 950L
+        private const val GEMINI_DURATION_FLUSH_INTERVAL_MS = 15_000L
 
         private const val MOTION_RATE_HZ = 10
         private const val CRITICAL_BATTERY_PERCENT = 10

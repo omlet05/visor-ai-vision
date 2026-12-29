@@ -54,6 +54,8 @@ class GeminiLiveClient(
     private val onToolCall: (suspend (name: String, argsJson: String) -> Pair<String, Boolean>)? = null,
     private val onTurnFinished: ((GeminiLiveTranscript) -> Unit)? = null,
     private val onBargeIn: (() -> Unit)? = null,
+    private val onUsageReported: ((promptDelta: Long, responseDelta: Long, thoughtsDelta: Long, totalDelta: Long) -> Unit)? = null,
+    private val onQuotaExceeded: ((reason: String) -> Unit)? = null,
     private val onSessionFallbackNeeded: ((reason: String) -> Unit)? = null,
     private val okHttpClient: OkHttpClient = sharedOkHttpClient,
     private val playout: LiveAudioPlayout = LiveAudioPlayout(),
@@ -92,6 +94,7 @@ class GeminiLiveClient(
     private val closed = AtomicBoolean(false)
     private val initialHandshakeDone = AtomicBoolean(false)
     private val fallbackTriggered = AtomicBoolean(false)
+    private val quotaNotified = AtomicBoolean(false)
     private val reconnecting = AtomicBoolean(false)
     private val reconnectAttempts = AtomicInteger(0)
 
@@ -120,10 +123,16 @@ class GeminiLiveClient(
     private val lastSentFrameSequence = AtomicLong(0L)
     private val latestVideoFrame = AtomicReference<VideoFrameHolder?>(null)
 
-    // Inbound turn transcription & PCM odd-byte carry tracking.
+    // Inbound turn transcription, PCM odd-byte carry, and per-socket usageMetadata baseline.
     private val turnLock = Any()
     private var currentTurn: TurnBuffer? = null
     private var carryByte: Int = -1
+
+    private val usageLock = Any()
+    private var lastSocketPromptTokens: Long = 0L
+    private var lastSocketResponseTokens: Long = 0L
+    private var lastSocketThoughtsTokens: Long = 0L
+    private var lastSocketTotalTokens: Long = 0L
 
     // Background jobs & active tool calls.
     private var videoJob: Job? = null
@@ -274,6 +283,12 @@ class GeminiLiveClient(
     private fun openSocket(): CompletableDeferred<Unit> {
         val deferred = CompletableDeferred<Unit>()
         val token = socketGeneration.incrementAndGet()
+        synchronized(usageLock) {
+            lastSocketPromptTokens = 0L
+            lastSocketResponseTokens = 0L
+            lastSocketThoughtsTokens = 0L
+            lastSocketTotalTokens = 0L
+        }
         val (previous, previousDeferred) = synchronized(socketLock) {
             ready = false
             val oldWs = ws
@@ -470,12 +485,16 @@ class GeminiLiveClient(
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
             if (!isCurrent()) return
             val detail = sanitize(reason).ifEmpty { "code $code" }
+            val quotaHit = isQuotaExceededError(null, null, detail)
+            if (quotaHit) {
+                notifyQuotaExceededOnce(detail)
+            }
             if (!handshakeDeferred.isCompleted) {
                 handshakeDeferred.completeExceptionally(IllegalStateException("Connection closed ($detail)"))
                 return
             }
             if (reconnecting.get()) return
-            if (initialHandshakeDone.get() && resumptionHandle != null) {
+            if (!quotaHit && initialHandshakeDone.get() && resumptionHandle != null) {
                 scheduleReconnect(initialReason = "Connection closed ($detail)", immediate = false)
             } else {
                 failSessionPermanently("Connection closed ($detail)")
@@ -489,12 +508,16 @@ class GeminiLiveClient(
                 httpCode != null -> "HTTP $httpCode"
                 else -> sanitize(t.message).ifEmpty { t::class.simpleName ?: "Network failure" }
             }
+            val quotaHit = isQuotaExceededError(httpCode, null, detail)
+            if (quotaHit) {
+                notifyQuotaExceededOnce(detail)
+            }
             if (!handshakeDeferred.isCompleted) {
                 handshakeDeferred.completeExceptionally(IllegalStateException(detail, t))
                 return
             }
             if (reconnecting.get()) return
-            val nonRetryable = httpCode != null && httpCode in 400..499
+            val nonRetryable = quotaHit || (httpCode != null && httpCode in 400..499)
             if (!nonRetryable && initialHandshakeDone.get() && resumptionHandle != null) {
                 scheduleReconnect(initialReason = detail, immediate = false)
             } else {
@@ -613,7 +636,12 @@ class GeminiLiveClient(
         }
 
         json.optJSONObject("error")?.let { err ->
+            val errCode = err.optInt("code", -1).takeIf { it > 0 }
+            val errStatus = err.optString("status").takeIf { it.isNotBlank() }
             val msg = sanitize(err.optString("message")).ifEmpty { "Gemini Live protocol error" }
+            if (isQuotaExceededError(errCode, errStatus, msg)) {
+                notifyQuotaExceededOnce(msg)
+            }
             if (!handshakeDeferred.isCompleted) {
                 handshakeDeferred.completeExceptionally(IllegalStateException(msg))
             } else {
@@ -621,6 +649,10 @@ class GeminiLiveClient(
                 failSessionPermanently(msg)
             }
             return
+        }
+
+        json.optJSONObject("usageMetadata")?.let { usage ->
+            handleUsageMetadata(usage)
         }
 
         json.optJSONObject("sessionResumptionUpdate")?.let { upd ->
@@ -653,6 +685,59 @@ class GeminiLiveClient(
             if (calls.length() > 0) {
                 handleToolCalls(calls)
             }
+        }
+    }
+
+    private fun handleUsageMetadata(usage: JSONObject) {
+        val prompt = usage.optLong("promptTokenCount", 0L).coerceAtLeast(0L)
+        val response = usage.optLong("responseTokenCount", -1L).let { primary ->
+            if (primary >= 0L) primary else usage.optLong("candidatesTokenCount", 0L)
+        }.coerceAtLeast(0L)
+        val thoughts = usage.optLong("thoughtsTokenCount", 0L).coerceAtLeast(0L)
+        val cached = usage.optLong("cachedContentTokenCount", 0L).coerceAtLeast(0L)
+        val rawTotal = usage.optLong("totalTokenCount", -1L)
+        val total = (if (rawTotal >= 0L) rawTotal else (prompt + response + thoughts)).coerceAtLeast(0L)
+
+        val delta = synchronized(usageLock) {
+            val promptDelta = if (prompt >= lastSocketPromptTokens) prompt - lastSocketPromptTokens else prompt
+            val responseDelta = if (response >= lastSocketResponseTokens) response - lastSocketResponseTokens else response
+            val thoughtsDelta = if (thoughts >= lastSocketThoughtsTokens) thoughts - lastSocketThoughtsTokens else thoughts
+            val totalDelta = if (total >= lastSocketTotalTokens) total - lastSocketTotalTokens else total
+
+            lastSocketPromptTokens = prompt
+            lastSocketResponseTokens = response
+            lastSocketThoughtsTokens = thoughts
+            lastSocketTotalTokens = total
+
+            GeminiUsageDelta(
+                promptTokens = promptDelta,
+                responseTokens = responseDelta,
+                thoughtsTokens = thoughtsDelta,
+                cachedTokens = cached,
+                totalTokens = maxOf(totalDelta, promptDelta + responseDelta + thoughtsDelta),
+            )
+        }
+
+        if (delta.totalTokens > 0L || delta.promptTokens > 0L || delta.responseTokens > 0L) {
+            _stats.update {
+                it.copy(
+                    sessionPromptTokens = it.sessionPromptTokens + delta.promptTokens,
+                    sessionResponseTokens = it.sessionResponseTokens + delta.responseTokens,
+                    sessionTotalTokens = it.sessionTotalTokens + delta.totalTokens,
+                )
+            }
+            onUsageReported?.let { cb ->
+                runCatching {
+                    cb(delta.promptTokens, delta.responseTokens, delta.thoughtsTokens, delta.totalTokens)
+                }
+            }
+        }
+    }
+
+    private fun notifyQuotaExceededOnce(reason: String) {
+        _stats.update { it.copy(quotaExceeded = true) }
+        if (quotaNotified.compareAndSet(false, true)) {
+            onQuotaExceeded?.let { cb -> runCatching { cb(reason) } }
         }
     }
 
@@ -992,6 +1077,12 @@ class GeminiLiveClient(
             carryByte = -1
             currentTurn = null
         }
+        synchronized(usageLock) {
+            lastSocketPromptTokens = 0L
+            lastSocketResponseTokens = 0L
+            lastSocketThoughtsTokens = 0L
+            lastSocketTotalTokens = 0L
+        }
 
         playout.setPlaybackStateListener(null)
         runCatching { playout.close() }
@@ -1071,6 +1162,26 @@ class GeminiLiveClient(
         private const val MAX_INBOUND_FRAME_CHARS = 8 * 1024 * 1024
 
         private val HTTP_STATUS_REGEX = Regex("\\bHTTP\\s+(\\d{3})\\b")
+        private val HTTP_429_WORD_REGEX = Regex("\\b429\\b")
+
+        /**
+         * Detects Google API quota / rate-limit exhaustion signals (HTTP 429, gRPC `RESOURCE_EXHAUSTED`,
+         * or sanitized quota error text).
+         */
+        fun isQuotaExceededError(httpCode: Int?, status: String?, message: String?): Boolean {
+            if (httpCode == 429) return true
+            if (status != null && status.trim().equals("RESOURCE_EXHAUSTED", ignoreCase = true)) {
+                return true
+            }
+            val lower = message?.lowercase().orEmpty()
+            if (lower.isEmpty()) return false
+            return "resource_exhausted" in lower ||
+                "quota" in lower ||
+                "rate limit" in lower ||
+                "rate_limit" in lower ||
+                "too many requests" in lower ||
+                HTTP_429_WORD_REGEX.containsMatchIn(lower)
+        }
 
         private val sharedOkHttpClient: OkHttpClient by lazy {
             OkHttpClient.Builder()

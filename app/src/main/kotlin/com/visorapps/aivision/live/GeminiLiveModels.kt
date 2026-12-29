@@ -79,6 +79,17 @@ data class GeminiLiveTranscript(
 )
 
 /**
+ * Parsed per-update token usage delta from a Gemini Live `usageMetadata` message.
+ */
+data class GeminiUsageDelta(
+    val promptTokens: Long,
+    val responseTokens: Long,
+    val thoughtsTokens: Long,
+    val cachedTokens: Long,
+    val totalTokens: Long,
+)
+
+/**
  * Lightweight telemetry counters for an active [GeminiLiveClient] session.
  */
 data class GeminiLiveStats(
@@ -87,6 +98,10 @@ data class GeminiLiveStats(
     val audioChunksReceived: Int = 0,
     val bargeInCount: Int = 0,
     val reconnectCount: Int = 0,
+    val sessionPromptTokens: Long = 0L,
+    val sessionResponseTokens: Long = 0L,
+    val sessionTotalTokens: Long = 0L,
+    val quotaExceeded: Boolean = false,
 )
 
 /**

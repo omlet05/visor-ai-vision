@@ -208,6 +208,7 @@
         <item quantity="many">%1$d interruptions</item>
         <item quantity="other">%1$d interruptions</item>
     </plurals>
+    <string name="gemini_stats_tokens">%1$s jetons</string>
     <string name="gemini_transcript_user">Vous : %1$s</string>
     <string name="gemini_transcript_assistant">Astra : %1$s</string>
     <string name="section_gemini_live_config">Configuration Gemini Live (Astra Cloud)</string>
@@ -235,6 +236,52 @@
     <string name="toggle_gemini_search_desc">Autorise Gemini Live à vérifier des informations web actualisées pendant la conversation.</string>
     <string name="toggle_gemini_barge_in">Interruption instantanée (Barge-In)</string>
     <string name="toggle_gemini_barge_in_desc">Interrompt Astra dès que vous parlez (désactivez en milieu bruyant).</string>
+
+    <!-- Onglet 1 : Quota, utilisation & vérification 2 étapes Gemini AI -->
+    <string name="section_gemini_quota">Quota et utilisation Gemini AI</string>
+    <string name="gemini_quota_status_429">Quota 429</string>
+    <string name="gemini_quota_status_budget_hit">Budget atteint</string>
+    <string name="gemini_quota_status_warn">Proche limite</string>
+    <string name="gemini_quota_status_ok">OK</string>
+    <string name="gemini_quota_error_banner">Quota / limite Google atteint à %1$s (429 / RESOURCE_EXHAUSTED)</string>
+    <string name="btn_dismiss_quota_alert">Masquer l’alerte</string>
+    <string name="gemini_quota_today_label">Aujourd’hui (%1$s)</string>
+    <string name="gemini_quota_total_tokens">%1$s jetons</string>
+    <string name="gemini_quota_in_out_tokens">Entrée %1$s · Sortie %2$s</string>
+    <plurals name="gemini_quota_sessions">
+        <item quantity="one">%1$d session</item>
+        <item quantity="many">%1$d sessions</item>
+        <item quantity="other">%1$d sessions</item>
+    </plurals>
+    <string name="gemini_quota_duration">Durée : %1$s</string>
+    <string name="gemini_quota_tpm">%1$s TPM (60 s)</string>
+    <string name="gemini_quota_month_summary">Mois (%1$s) : %2$s jetons · %3$s</string>
+    <string name="gemini_quota_budget_state_cd">%1$d %% du budget journalier utilisé, %2$s jetons restants</string>
+    <string name="gemini_quota_budget_used">%1$s / %2$s (%3$d %%)</string>
+    <string name="gemini_quota_budget_remaining">%1$s restants</string>
+    <string name="label_gemini_daily_budget">Budget journalier de jetons</string>
+    <string name="gemini_budget_unlimited">Illimité</string>
+    <string name="toggle_gemini_budget_fallback">Basculer vers Astra Local au budget</string>
+    <string name="toggle_gemini_budget_fallback_desc">Bascule automatiquement de Gemini Live vers Astra Local dès que le budget journalier est atteint.</string>
+    <string name="btn_test_gemini_ai">Tester Gemini AI</string>
+    <string name="btn_testing_gemini_ai">Test de Gemini AI…</string>
+    <string name="btn_open_ai_studio_quotas">Google AI Studio (Quotas)</string>
+    <string name="btn_reset_gemini_usage">Réinitialiser</string>
+    <string name="gemini_quota_google_api_note">Note : l’API Google n’expose pas directement le solde restant du forfait ; ce suivi mesure en temps réel les jetons Gemini Live et les alertes 429.</string>
+    <string name="gemini_probe_checking">Vérification de la clé API, des modèles Live et du handshake WebSocket…</string>
+    <plurals name="gemini_probe_valid_live_ok">
+        <item quantity="one">Gemini Live prêt (%1$s · %2$d ms · %3$d modèle Live)</item>
+        <item quantity="many">Gemini Live prêt (%1$s · %2$d ms · %3$d modèles Live)</item>
+        <item quantity="other">Gemini Live prêt (%1$s · %2$d ms · %3$d modèles Live)</item>
+    </plurals>
+    <plurals name="gemini_probe_valid_handshake_warn">
+        <item quantity="one">Clé API valide (%1$d modèle Live), mais le handshake %2$s a échoué : %3$s</item>
+        <item quantity="many">Clé API valide (%1$d modèles Live), mais le handshake %2$s a échoué : %3$s</item>
+        <item quantity="other">Clé API valide (%1$d modèles Live), mais le handshake %2$s a échoué : %3$s</item>
+    </plurals>
+    <string name="gemini_probe_quota_exceeded">Quota Google dépassé (429) : %1$s</string>
+    <string name="gemini_probe_invalid_key">Clé API Gemini invalide (HTTP %1$d). Vérifiez votre clé dans Google AI Studio.</string>
+    <string name="gemini_probe_error">Échec du test Gemini : %1$s</string>
 
     <!-- Onglet 1 : Commandes lunettes & audio -->
     <string name="section_hands_free">Commandes des lunettes et audio</string>
@@ -445,7 +492,11 @@
     <string name="spoken_scope_settings_missing">L’autorisation Paramètres lunettes manque dans Visor. Touchez Autoriser Paramètres Visor pour activer l’audio pendant la vidéo.</string>
     <string name="spoken_capture_audio_enabled">L’audio pendant la vidéo en direct est maintenant activé sur vos lunettes.</string>
     <string name="spoken_capture_audio_failed">Impossible d’activer automatiquement le réglage lunettes. Activez Lecture pendant l’enregistrement dans les paramètres de Visor.</string>
+    <string name="capture_audio_feedback_not_connected">Lunettes non connectées à Visor — dépliez/allumez vos lunettes puis réessayez.</string>
+    <string name="capture_audio_feedback_read_only">Réglage audio en lecture seule via VDK. Activez « Lecture pendant l’enregistrement » manuellement dans Visor.</string>
     <string name="spoken_audio_test_message">Test audio Visor AI Vision actif via %1$s.</string>
+    <string name="spoken_gemini_daily_budget_reached">Budget journalier de jetons Gemini atteint. Passage à Astra Local.</string>
+    <string name="spoken_gemini_quota_exceeded_fallback">Quota Google Gemini atteint. Passage automatique à Astra Local.</string>
     <string name="spoken_glasses_not_connected">Vos lunettes connectées ne sont pas connectées.</string>
     <string name="spoken_live_started_ocr">Lecture de texte hors ligne en direct démarrée.</string>
     <string name="spoken_live_started_vlm">Guidage visuel IA en direct démarré.</string>

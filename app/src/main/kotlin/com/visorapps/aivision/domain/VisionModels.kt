@@ -245,6 +245,8 @@ data class VisionRuntimeState(
     val livePausedReason: String? = null,
     val audioOutputDeviceName: String? = null,
     val glassesCaptureAudioEnabled: Boolean? = null,
+    val captureAudioFeedback: String? = null,
+    val captureAudioFeedbackIsError: Boolean = false,
     val geminiLiveState: GeminiLiveState = GeminiLiveState.Idle,
     val geminiLiveTranscript: GeminiLiveTranscript? = null,
     val geminiLiveStats: GeminiLiveStats = GeminiLiveStats(),
