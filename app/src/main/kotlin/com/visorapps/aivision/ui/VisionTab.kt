@@ -80,16 +80,19 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.macedonga.visor.kit.protocol.Link
+import com.macedonga.visor.kit.protocol.Scope
 import com.visorapps.aivision.R
 import com.visorapps.aivision.astra.SceneSensitivity
 import com.visorapps.aivision.astra.TargetLanguage
 import com.visorapps.aivision.domain.AiCoreState
 import com.visorapps.aivision.domain.AnalysisSource
+import com.visorapps.aivision.domain.AppLanguage
 import com.visorapps.aivision.domain.AppSettings
 import com.visorapps.aivision.domain.GestureTrigger
 import com.visorapps.aivision.domain.LiteRtState
 import com.visorapps.aivision.domain.LiveAnalysisMode
 import com.visorapps.aivision.domain.PhotoAnalysisMode
+import com.visorapps.aivision.domain.SpeechOutputRoute
 import com.visorapps.aivision.domain.VisionRuntimeState
 import com.visorapps.aivision.domain.VisorConnectionState
 import com.visorapps.aivision.live.GeminiLivePersona
@@ -119,6 +122,8 @@ fun VisionTab(
     hasNotifPermission: Boolean,
     onRequestNotifications: () -> Unit,
     onRequestScopes: () -> Unit,
+    onEnableCaptureAudio: () -> Unit,
+    onTestGlassesAudio: () -> Unit,
     onDescribeScene: () -> Unit,
     onReadText: () -> Unit,
     onTranslatePhoto: () -> Unit,
@@ -132,6 +137,8 @@ fun VisionTab(
     onClearMemory: () -> Unit,
     onSelectLiveMode: (LiveAnalysisMode) -> Unit,
     onIntervalChange: (Float) -> Unit,
+    onAppLanguageChange: (AppLanguage) -> Unit,
+    onSpeechOutputRouteChange: (SpeechOutputRoute) -> Unit,
     onSmartFrameGatingToggle: (Boolean) -> Unit,
     onSceneSensitivityChange: (SceneSensitivity) -> Unit,
     onEarconsToggle: (Boolean) -> Unit,
@@ -179,7 +186,17 @@ fun VisionTab(
             )
         }
 
-        // 1b. XR Wear-State / Thermal / Battery Auto-Pause Alert Banner
+        // 1b. Audio Route & Glasses Capture-Audio Concurrency Banner
+        item(key = "audio_route_status") {
+            AudioRouteAndCaptureCard(
+                runtime = uiState.runtime,
+                onEnableCaptureAudio = onEnableCaptureAudio,
+                onRequestScopes = onRequestScopes,
+                onTestAudio = onTestGlassesAudio,
+            )
+        }
+
+        // 1c. XR Wear-State / Thermal / Battery Auto-Pause Alert Banner
         if (uiState.runtime.livePausedReason != null) {
             item(key = "xr_guardrail_paused") {
                 AccessibleCard(borderColor = AiVisionColors.AccentWarn) {
@@ -266,6 +283,8 @@ fun VisionTab(
                 onStreamingSpeechToggle = onStreamingSpeechToggle,
                 onAutoPauseToggle = onAutoPauseToggle,
                 onTargetLanguageChange = onTargetLanguageChange,
+                onAppLanguageChange = onAppLanguageChange,
+                onSpeechOutputRouteChange = onSpeechOutputRouteChange,
             )
         }
 
@@ -514,6 +533,160 @@ private fun PrimaryActionsSection(
                         text = stringResource(R.string.btn_live_hd_photo_sub),
                         color = AiVisionColors.TextSecondary,
                         fontSize = 13.sp,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AudioRouteAndCaptureCard(
+    runtime: VisionRuntimeState,
+    onEnableCaptureAudio: () -> Unit,
+    onRequestScopes: () -> Unit,
+    onTestAudio: () -> Unit,
+) {
+    val hasSettingsScope = Scope.SETTINGS in runtime.grantedScopes
+    val captureAudioBlocked = runtime.glassesCaptureAudioEnabled == false
+    val needsSettingsPermission = runtime.visorConnection == VisorConnectionState.CONNECTED && !hasSettingsScope
+    val showWarning = captureAudioBlocked || needsSettingsPermission
+
+    val btName = runtime.audioOutputDeviceName
+    val routeLabel = if (btName != null) {
+        stringResource(R.string.audio_route_bluetooth, btName)
+    } else {
+        stringResource(R.string.audio_route_phone_speaker)
+    }
+
+    AccessibleCard(
+        borderColor = if (showWarning) AiVisionColors.AccentWarn else AiVisionColors.Border,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.section_audio_route),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = AiVisionColors.TextPrimary,
+                    modifier = Modifier.semantics { heading() },
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    MiniTag(
+                        label = routeLabel,
+                        accent = if (btName != null) AiVisionColors.AccentGreen else AiVisionColors.AccentWarn,
+                    )
+                    if (runtime.glassesCaptureAudioEnabled == true) {
+                        MiniTag(
+                            label = stringResource(R.string.capture_audio_badge_ok),
+                            accent = AiVisionColors.AccentCyan,
+                        )
+                    } else if (captureAudioBlocked) {
+                        MiniTag(
+                            label = stringResource(R.string.capture_audio_badge_muted),
+                            accent = AiVisionColors.AccentWarn,
+                        )
+                    }
+                }
+            }
+
+            OutlinedButton(
+                onClick = onTestAudio,
+                border = BorderStroke(1.5.dp, AiVisionColors.AccentCyan),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.heightIn(min = 52.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                    contentDescription = null,
+                    tint = AiVisionColors.AccentCyan,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = stringResource(R.string.btn_test_glasses_audio),
+                    color = AiVisionColors.AccentCyan,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+
+        if (showWarning) {
+            HorizontalDivider(color = AiVisionColors.Border)
+            Row(
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Warning,
+                    contentDescription = null,
+                    tint = AiVisionColors.AccentWarn,
+                    modifier = Modifier
+                        .padding(top = 2.dp)
+                        .size(20.dp),
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = stringResource(R.string.banner_capture_audio_muted_desc),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = AiVisionColors.AccentWarn,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    if (needsSettingsPermission) {
+                        Text(
+                            text = stringResource(R.string.banner_capture_audio_manual_hint),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = AiVisionColors.TextSecondary,
+                        )
+                    }
+                }
+            }
+
+            if (hasSettingsScope) {
+                Button(
+                    onClick = onEnableCaptureAudio,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = AiVisionColors.AccentGold,
+                        contentColor = AiVisionColors.OnAccent,
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.btn_enable_capture_audio),
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            } else {
+                Button(
+                    onClick = onRequestScopes,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = AiVisionColors.AccentGold,
+                        contentColor = AiVisionColors.OnAccent,
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.btn_grant_visor_settings),
+                        fontWeight = FontWeight.Bold,
                     )
                 }
             }

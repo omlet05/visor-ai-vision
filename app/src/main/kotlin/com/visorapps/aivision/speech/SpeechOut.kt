@@ -2,15 +2,23 @@ package com.visorapps.aivision.speech
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.util.Log
 import com.macedonga.visor.kit.KitException
 import com.macedonga.visor.kit.Visor
 import com.macedonga.visor.kit.protocol.SpeakRequest
 import com.macedonga.visor.kit.protocol.VoiceRequest
+import com.visorapps.aivision.R
+import com.visorapps.aivision.domain.AppLanguage
 import com.visorapps.aivision.domain.AppSettings
+import com.visorapps.aivision.domain.SpeechOutputRoute
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -24,23 +32,37 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * Coordinates spoken announcements and tactile haptic cues for blind & low-vision wearers.
  *
- * - Primary output: glasses voice via [Visor.voice.speak] / [Visor.voice.reply], automatically
- *   chunked at sentence boundaries to respect [SpeakRequest.MAX_LENGTH] (500 chars).
- * - Streaming mode ([speakStreaming]): flushes on the first sentence and queues subsequent
- *   sentences smoothly for minimal time-to-first-word latency.
- * - Fallback / optional dual output: Android [TextToSpeech] with accessibility audio attributes.
- * - Tactile feedback via [VibratorManager].
+ * - Uses [AudioAttributes.USAGE_MEDIA] + [AudioAttributes.CONTENT_TYPE_SPEECH] with transient
+ *   ducking audio focus so Android [TextToSpeech] routes directly into Bluetooth A2DP Meta smart
+ *   glasses (matching Visor's own voice/media routing) in native FR/EN voices.
+ * - For unsolicited announcements ([speak]), supports [SpeechOutputRoute.AUTO_BLUETOOTH_FIRST]
+ *   (default: Bluetooth A2DP `USAGE_MEDIA` immediately when connected, VDK fallback otherwise)
+ *   or [SpeechOutputRoute.GLASSES_VDK_FIRST] (Visor `voice.speak` first with media TTS fallback).
+ * - For voice-triggered replies ([replyToVoiceRequest]), keeps Visor's native Assistant Opus
+ *   `visor.voice.reply` first, falling back cleanly to the configured route on failure.
  */
 class SpeechOut(context: Context) : AutoCloseable {
 
     private val appContext = context.applicationContext
+    private val audioManager: AudioManager? = appContext.getSystemService(AudioManager::class.java)
     private val speakMutex = Mutex()
+    private val audioFocusLock = Any()
     private val ttsReady = AtomicBoolean(false)
     private val closed = AtomicBoolean(false)
     private val stopGeneration = AtomicInteger(0)
 
+    private val activeUtterances = HashSet<String>()
+    private var activeFocusRequest: AudioFocusRequest? = null
+
+    private val mediaSpeechAttributes: AudioAttributes = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_MEDIA)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+        .build()
+
     @Volatile
     private var tts: TextToSpeech? = null
+    @Volatile
+    private var lastTtsLocaleTag: String? = null
 
     private val vibrator: Vibrator? by lazy {
         appContext.getSystemService(VibratorManager::class.java)?.defaultVibrator
@@ -56,19 +78,32 @@ class SpeechOut(context: Context) : AutoCloseable {
             engine = TextToSpeech(appContext) { status ->
                 if (status == TextToSpeech.SUCCESS && !closed.get()) {
                     engine?.let { readyEngine ->
-                        readyEngine.setAudioAttributes(
-                            AudioAttributes.Builder()
-                                .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
-                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                                .build(),
+                        readyEngine.setAudioAttributes(mediaSpeechAttributes)
+                        readyEngine.setOnUtteranceProgressListener(
+                            object : UtteranceProgressListener() {
+                                override fun onStart(utteranceId: String?) = Unit
+
+                                override fun onDone(utteranceId: String?) {
+                                    onUtteranceFinished(utteranceId)
+                                }
+
+                                @Suppress("OVERRIDE_DEPRECATION")
+                                override fun onError(utteranceId: String?) {
+                                    onUtteranceFinished(utteranceId)
+                                }
+
+                                override fun onError(utteranceId: String?, errorCode: Int) {
+                                    Log.w(TAG, "Android TTS utterance error (code=$errorCode)")
+                                    onUtteranceFinished(utteranceId)
+                                }
+
+                                override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                                    onUtteranceFinished(utteranceId)
+                                }
+                            },
                         )
                         val locale = Locale.getDefault()
-                        val langResult = readyEngine.setLanguage(locale)
-                        if (langResult == TextToSpeech.LANG_MISSING_DATA ||
-                            langResult == TextToSpeech.LANG_NOT_SUPPORTED
-                        ) {
-                            readyEngine.setLanguage(Locale.US)
-                        }
+                        applyTtsLocale(readyEngine, locale)
                         ttsReady.set(true)
                     }
                 }
@@ -77,13 +112,35 @@ class SpeechOut(context: Context) : AutoCloseable {
         }
     }
 
+    /** Returns the highest-priority connected Bluetooth output device (A2DP/BLE/SCO), if any. */
+    fun detectConnectedBluetoothOutput(): AudioDeviceInfo? =
+        detectConnectedBluetoothOutput(audioManager)
+
+    fun isBluetoothAudioConnected(): Boolean = detectConnectedBluetoothOutput() != null
+
+    fun activeBluetoothDeviceName(): String? =
+        detectConnectedBluetoothOutput()?.productName?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+
+    fun describeActiveAudioRoute(context: Context): String {
+        val btName = activeBluetoothDeviceName()
+        return if (btName != null) {
+            context.getString(R.string.audio_route_bluetooth, btName)
+        } else {
+            context.getString(R.string.audio_route_phone_speaker)
+        }
+    }
+
     /**
-     * Immediately silences any active Android phone TTS playback and invalidates any in-flight
-     * multi-chunk speech loops (e.g., before starting Gemini Live).
+     * Immediately silences any active Android phone/Bluetooth TTS playback, abandons audio focus,
+     * and invalidates any in-flight multi-chunk speech loops (e.g., before starting Gemini Live).
      */
     fun stop() {
         stopGeneration.incrementAndGet()
         runCatching { tts?.stop() }
+        synchronized(audioFocusLock) {
+            activeUtterances.clear()
+            abandonSpeechAudioFocusLocked()
+        }
     }
 
     suspend fun speak(
@@ -98,7 +155,7 @@ class SpeechOut(context: Context) : AutoCloseable {
         }
     }
 
-    /** Queues [text] behind any currently playing phone TTS utterance without cutting it off. */
+    /** Queues [text] behind any currently playing TTS utterance without cutting it off. */
     suspend fun speakQueued(
         visor: Visor?,
         text: String,
@@ -107,7 +164,7 @@ class SpeechOut(context: Context) : AutoCloseable {
 
     /**
      * Speaks a stream of complete sentences with minimal time-to-first-word latency:
-     * the first sentence flushes any stale phone TTS utterance, while subsequent sentences
+     * the first sentence flushes any stale TTS utterance, while subsequent sentences
      * queue smoothly behind one another. Returns the full concatenated spoken text.
      */
     suspend fun speakStreaming(
@@ -147,34 +204,67 @@ class SpeechOut(context: Context) : AutoCloseable {
         val clean = text.trim()
         if (clean.isEmpty()) return false
         val chunks = splitIntoChunks(clean, MAX_CHUNK_LENGTH)
-        var glassesSpoke = false
 
-        if (visor != null) {
-            glassesSpoke = try {
-                for (index in chunks.indices) {
-                    if (closed.get() || stopGeneration.get() != expectedGen) return false
-                    visor.voice.speak(chunks[index])
-                    if (index < chunks.lastIndex) {
-                        delay(CHUNK_PACING_MS)
+        return when (settings.speechOutputRoute) {
+            SpeechOutputRoute.AUTO_BLUETOOTH_FIRST -> {
+                val btDevice = detectConnectedBluetoothOutput()
+                if (btDevice != null) {
+                    val spokeMedia = speakOnMediaTts(
+                        chunks = chunks,
+                        interrupt = interruptPhoneTts,
+                        expectedGen = expectedGen,
+                        appLanguage = settings.appLanguage,
+                    )
+                    if (spokeMedia) {
+                        true
+                    } else if (visor != null) {
+                        trySpeakViaVisorVdk(visor, chunks, expectedGen)
+                    } else {
+                        false
                     }
+                } else {
+                    val vdkSpoke = if (visor != null) {
+                        trySpeakViaVisorVdk(visor, chunks, expectedGen)
+                    } else {
+                        false
+                    }
+                    if (closed.get() || stopGeneration.get() != expectedGen) return vdkSpoke
+                    val shouldUseLocalTts = settings.alwaysSpeakOnPhone || (!vdkSpoke && settings.phoneTtsFallback)
+                    val localSpoke = if (shouldUseLocalTts) {
+                        speakOnMediaTts(
+                            chunks = chunks,
+                            interrupt = interruptPhoneTts,
+                            expectedGen = expectedGen,
+                            appLanguage = settings.appLanguage,
+                        )
+                    } else {
+                        false
+                    }
+                    vdkSpoke || localSpoke
                 }
-                true
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: KitException) {
-                false
-            } catch (_: Exception) {
-                false
+            }
+
+            SpeechOutputRoute.GLASSES_VDK_FIRST -> {
+                val vdkSpoke = if (visor != null) {
+                    trySpeakViaVisorVdk(visor, chunks, expectedGen)
+                } else {
+                    false
+                }
+                if (closed.get() || stopGeneration.get() != expectedGen) return vdkSpoke
+                val shouldUseLocalTts = settings.alwaysSpeakOnPhone || (!vdkSpoke && settings.phoneTtsFallback)
+                val localSpoke = if (shouldUseLocalTts) {
+                    speakOnMediaTts(
+                        chunks = chunks,
+                        interrupt = interruptPhoneTts,
+                        expectedGen = expectedGen,
+                        appLanguage = settings.appLanguage,
+                    )
+                } else {
+                    false
+                }
+                vdkSpoke || localSpoke
             }
         }
-
-        if (closed.get() || stopGeneration.get() != expectedGen) return glassesSpoke
-
-        val shouldSpeakOnPhone = settings.alwaysSpeakOnPhone || (!glassesSpoke && settings.phoneTtsFallback)
-        if (shouldSpeakOnPhone) {
-            speakOnPhone(chunks, interrupt = interruptPhoneTts, expectedGen = expectedGen)
-        }
-        return glassesSpoke || shouldSpeakOnPhone
     }
 
     suspend fun replyToVoiceRequest(
@@ -195,23 +285,31 @@ class SpeechOut(context: Context) : AutoCloseable {
                 replied = try {
                     if (closed.get() || stopGeneration.get() != expectedGen) return@withLock false
                     visor.voice.reply(request, chunks.first())
-                    for (i in 1 until chunks.size) {
+                    if (chunks.size > 1) {
+                        val remaining = chunks.drop(1)
                         delay(CHUNK_PACING_MS)
                         if (closed.get() || stopGeneration.get() != expectedGen) return@withLock true
-                        try {
-                            visor.voice.speak(chunks[i])
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Exception) {
-                            break
+                        if (settings.speechOutputRoute == SpeechOutputRoute.AUTO_BLUETOOTH_FIRST &&
+                            detectConnectedBluetoothOutput() != null
+                        ) {
+                            speakOnMediaTts(
+                                chunks = remaining,
+                                interrupt = false,
+                                expectedGen = expectedGen,
+                                appLanguage = settings.appLanguage,
+                            )
+                        } else {
+                            trySpeakViaVisorVdk(visor, remaining, expectedGen)
                         }
                     }
                     true
                 } catch (e: CancellationException) {
                     throw e
-                } catch (_: KitException) {
+                } catch (e: KitException) {
+                    Log.w(TAG, "visor.voice.reply failed: code=${e.code.id}, reason=${e.reason}")
                     false
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    Log.w(TAG, "visor.voice.reply failed: ${e.javaClass.simpleName}")
                     false
                 }
             }
@@ -219,48 +317,159 @@ class SpeechOut(context: Context) : AutoCloseable {
             if (closed.get() || stopGeneration.get() != expectedGen) return@withLock replied
 
             if (!replied) {
-                val glassesFallback = if (visor != null) {
-                    try {
-                        for (idx in chunks.indices) {
-                            if (closed.get() || stopGeneration.get() != expectedGen) return@withLock false
-                            visor.voice.speak(chunks[idx])
-                            if (idx < chunks.lastIndex) delay(CHUNK_PACING_MS)
-                        }
-                        true
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        false
-                    }
-                } else {
-                    false
-                }
-                if (closed.get() || stopGeneration.get() != expectedGen) return@withLock glassesFallback
-                val shouldSpeakOnPhone = settings.alwaysSpeakOnPhone || (!glassesFallback && settings.phoneTtsFallback)
-                if (shouldSpeakOnPhone) {
-                    speakOnPhone(chunks, interrupt = true, expectedGen = expectedGen)
-                }
-                return@withLock glassesFallback || shouldSpeakOnPhone
+                return@withLock speakUnlocked(
+                    visor = visor,
+                    text = clean,
+                    settings = settings,
+                    interruptPhoneTts = true,
+                    expectedGen = expectedGen,
+                )
             } else if (settings.alwaysSpeakOnPhone) {
-                speakOnPhone(chunks, interrupt = true, expectedGen = expectedGen)
+                speakOnMediaTts(
+                    chunks = chunks,
+                    interrupt = true,
+                    expectedGen = expectedGen,
+                    appLanguage = settings.appLanguage,
+                )
             }
 
             true
         }
     }
 
-    private fun speakOnPhone(chunks: List<String>, interrupt: Boolean, expectedGen: Int) {
-        val engine = tts ?: return
-        if (!ttsReady.get() || closed.get() || stopGeneration.get() != expectedGen) return
+    private suspend fun trySpeakViaVisorVdk(
+        visor: Visor,
+        chunks: List<String>,
+        expectedGen: Int,
+    ): Boolean = try {
+        for (index in chunks.indices) {
+            if (closed.get() || stopGeneration.get() != expectedGen) return false
+            visor.voice.speak(chunks[index])
+            if (index < chunks.lastIndex) {
+                delay(CHUNK_PACING_MS)
+            }
+        }
+        true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: KitException) {
+        Log.w(TAG, "visor.voice.speak failed: code=${e.code.id}, reason=${e.reason}")
+        false
+    } catch (e: Exception) {
+        Log.w(TAG, "visor.voice.speak failed: ${e.javaClass.simpleName}")
+        false
+    }
+
+    private fun speakOnMediaTts(
+        chunks: List<String>,
+        interrupt: Boolean,
+        expectedGen: Int,
+        appLanguage: AppLanguage,
+    ): Boolean {
+        val engine = tts ?: return false
+        if (!ttsReady.get() || closed.get() || stopGeneration.get() != expectedGen) return false
+
+        val desiredLocale = appLanguage.resolveLocale()
+        val desiredTag = desiredLocale.toLanguageTag()
+        if (desiredTag != lastTtsLocaleTag) {
+            applyTtsLocale(engine, desiredLocale)
+        }
+
+        val queuedIds = ArrayList<String>(chunks.size)
+        synchronized(audioFocusLock) {
+            if (interrupt) {
+                activeUtterances.clear()
+            }
+            requestSpeechAudioFocusLocked()
+        }
+
+        var anyQueued = false
         runCatching {
             chunks.forEachIndexed { idx, chunk ->
-                if (closed.get() || stopGeneration.get() != expectedGen) return
+                if (closed.get() || stopGeneration.get() != expectedGen) return@forEachIndexed
+                val utteranceId = "vav_${UUID.randomUUID()}"
+                synchronized(audioFocusLock) {
+                    activeUtterances.add(utteranceId)
+                }
                 val queueMode = if (idx == 0 && interrupt) {
                     TextToSpeech.QUEUE_FLUSH
                 } else {
                     TextToSpeech.QUEUE_ADD
                 }
-                engine.speak(chunk, queueMode, null, "vav_${UUID.randomUUID()}")
+                val status = engine.speak(chunk, queueMode, null, utteranceId)
+                if (status == TextToSpeech.SUCCESS) {
+                    queuedIds.add(utteranceId)
+                    anyQueued = true
+                } else {
+                    Log.w(TAG, "TextToSpeech.speak returned error status=$status")
+                    onUtteranceFinished(utteranceId)
+                }
+            }
+        }.onFailure { e ->
+            Log.w(TAG, "TextToSpeech.speak threw ${e.javaClass.simpleName}")
+        }
+
+        if (!anyQueued) {
+            synchronized(audioFocusLock) {
+                activeUtterances.removeAll(queuedIds.toSet())
+                if (activeUtterances.isEmpty()) {
+                    abandonSpeechAudioFocusLocked()
+                }
+            }
+        }
+        return anyQueued
+    }
+
+    private fun applyTtsLocale(engine: TextToSpeech, locale: Locale) {
+        val result = engine.setLanguage(locale)
+        if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
+            val fallback = when {
+                locale.language.equals("fr", ignoreCase = true) -> Locale.FRENCH
+                locale.language.equals("en", ignoreCase = true) -> Locale.ENGLISH
+                else -> Locale.US
+            }
+            val fallbackResult = engine.setLanguage(fallback)
+            if (fallbackResult == TextToSpeech.LANG_MISSING_DATA ||
+                fallbackResult == TextToSpeech.LANG_NOT_SUPPORTED
+            ) {
+                engine.setLanguage(Locale.US)
+            }
+        }
+        lastTtsLocaleTag = locale.toLanguageTag()
+    }
+
+    private fun requestSpeechAudioFocusLocked() {
+        val manager = audioManager ?: return
+        if (activeFocusRequest != null) return
+        runCatching {
+            val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                .setAudioAttributes(mediaSpeechAttributes)
+                .setAcceptsDelayedFocusGain(false)
+                .setWillPauseWhenDucked(false)
+                .build()
+            val result = manager.requestAudioFocus(req)
+            if (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+                activeFocusRequest = req
+            } else {
+                Log.w(TAG, "SpeechOut AudioFocus request returned $result")
+            }
+        }
+    }
+
+    private fun abandonSpeechAudioFocusLocked() {
+        val manager = audioManager ?: return
+        val req = activeFocusRequest ?: return
+        activeFocusRequest = null
+        runCatching { manager.abandonAudioFocusRequest(req) }
+    }
+
+    private fun onUtteranceFinished(utteranceId: String?) {
+        synchronized(audioFocusLock) {
+            if (utteranceId != null) {
+                activeUtterances.remove(utteranceId)
+            }
+            if (activeUtterances.isEmpty()) {
+                abandonSpeechAudioFocusLocked()
             }
         }
     }
@@ -298,7 +507,12 @@ class SpeechOut(context: Context) : AutoCloseable {
 
     override fun close() {
         if (closed.compareAndSet(false, true)) {
+            stopGeneration.incrementAndGet()
             ttsReady.set(false)
+            synchronized(audioFocusLock) {
+                activeUtterances.clear()
+                abandonSpeechAudioFocusLocked()
+            }
             runCatching {
                 tts?.stop()
                 tts?.shutdown()
@@ -308,8 +522,32 @@ class SpeechOut(context: Context) : AutoCloseable {
     }
 
     companion object {
+        private const val TAG = "SpeechOut"
         const val MAX_CHUNK_LENGTH: Int = SpeakRequest.MAX_LENGTH
         private const val CHUNK_PACING_MS = 220L
+
+        fun detectConnectedBluetoothOutput(audioManager: AudioManager?): AudioDeviceInfo? {
+            val outputs = runCatching {
+                audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            }.getOrNull() ?: return null
+
+            var bleHeadset: AudioDeviceInfo? = null
+            var bleSpeaker: AudioDeviceInfo? = null
+            var sco: AudioDeviceInfo? = null
+            for (device in outputs) {
+                val type = device.type
+                if (type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP) {
+                    return device
+                } else if (type == AudioDeviceInfo.TYPE_BLE_HEADSET && bleHeadset == null) {
+                    bleHeadset = device
+                } else if (type == AudioDeviceInfo.TYPE_BLE_SPEAKER && bleSpeaker == null) {
+                    bleSpeaker = device
+                } else if (type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO && sco == null) {
+                    sco = device
+                }
+            }
+            return bleHeadset ?: bleSpeaker ?: sco
+        }
 
         fun splitIntoChunks(text: String, maxLength: Int = MAX_CHUNK_LENGTH): List<String> {
             val clean = text.trim()

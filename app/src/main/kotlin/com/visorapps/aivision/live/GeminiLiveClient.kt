@@ -756,6 +756,7 @@ class GeminiLiveClient(
             if (evenLength == combined.size) combined else combined.copyOf(evenLength)
         }
 
+        _stats.update { it.copy(audioChunksReceived = it.audioChunksReceived + 1) }
         _state.update { current ->
             if (current is GeminiLiveState.Listening || current is GeminiLiveState.Speaking) {
                 GeminiLiveState.Speaking

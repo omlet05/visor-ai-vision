@@ -1,7 +1,10 @@
 package com.visorapps.aivision.live
 
+import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioTrack
 import android.util.Log
 import java.util.concurrent.atomic.AtomicBoolean
@@ -249,6 +252,7 @@ class PcmResampler(
  * silencing playback in under 15 ms.
  */
 class LiveAudioPlayout(
+    private val context: Context? = null,
     onPlaybackStateChanged: ((Boolean) -> Unit)? = null,
 ) : AutoCloseable {
 
@@ -261,6 +265,11 @@ class LiveAudioPlayout(
     private val trackControlLock = Any()
     private val queueLock = ReentrantLock()
     private val queueNotEmpty: Condition = queueLock.newCondition()
+
+    private val audioManager: AudioManager? =
+        context?.applicationContext?.getSystemService(AudioManager::class.java)
+    private var activeFocusRequest: AudioFocusRequest? = null
+    private var loggedRoutedDevice: Boolean = false
 
     private val queue = ArrayDeque<QueuedChunk>()
     private var queuedBytes: Int = 0
@@ -364,6 +373,7 @@ class LiveAudioPlayout(
                     track.stop()
                 }
             }
+            abandonAudioFocusLocked()
             updateSpeaking(false)
         }
 
@@ -416,14 +426,16 @@ class LiveAudioPlayout(
         synchronized(trackControlLock) {
             val isEmpty = queueLock.withLock { queue.isEmpty() }
             if (!isEmpty && !closed.get()) return
+            // Pause gently WITHOUT flush() on normal idle drain so end-of-turn PCM in the
+            // hardware buffer finishes cleanly instead of clipping the tail of Gemini's reply.
             audioTrack?.let { track ->
                 runCatching {
                     if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
                         track.pause()
                     }
-                    track.flush()
                 }
             }
+            abandonAudioFocusLocked()
             updateSpeaking(false)
         }
     }
@@ -477,25 +489,68 @@ class LiveAudioPlayout(
         val track = audioTrack ?: createAudioTrack()?.also {
             audioTrack = it
             lastPlayedGeneration = Int.MIN_VALUE
+            loggedRoutedDevice = false
         } ?: return null
-        if (track.playState != AudioTrack.PLAYSTATE_PLAYING || lastPlayedGeneration != expectedGeneration) {
+        val generationChanged = lastPlayedGeneration != expectedGeneration
+        if (track.playState != AudioTrack.PLAYSTATE_PLAYING || generationChanged) {
             try {
-                if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
-                    track.pause()
+                requestAudioFocusLocked()
+                if (generationChanged) {
+                    if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
+                        track.pause()
+                    }
+                    track.flush()
                 }
-                track.flush()
                 track.play()
                 lastPlayedGeneration = expectedGeneration
+                if (!loggedRoutedDevice && context != null) {
+                    val routed = runCatching { track.routedDevice }.getOrNull()
+                    val desc = routed?.let { "${it.productName} (type=${it.type})" } ?: "default"
+                    Log.i(TAG, "AudioTrack playing on routedDevice=$desc")
+                    loggedRoutedDevice = true
+                }
             } catch (e: IllegalStateException) {
                 Log.w(TAG, "AudioTrack.play() failed: ${e.message}")
                 audioTrack = null
                 lastPlayedGeneration = Int.MIN_VALUE
+                loggedRoutedDevice = false
+                abandonAudioFocusLocked()
                 runCatching { track.release() }
                 return null
             }
         }
         updateSpeaking(true)
         track
+    }
+
+    private fun requestAudioFocusLocked() {
+        val manager = audioManager ?: return
+        if (activeFocusRequest != null) return
+        runCatching {
+            val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build(),
+                )
+                .setAcceptsDelayedFocusGain(false)
+                .setWillPauseWhenDucked(false)
+                .build()
+            val result = manager.requestAudioFocus(request)
+            if (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+                activeFocusRequest = request
+            } else {
+                Log.w(TAG, "AudioFocus request returned $result")
+            }
+        }
+    }
+
+    private fun abandonAudioFocusLocked() {
+        val manager = audioManager ?: return
+        val req = activeFocusRequest ?: return
+        activeFocusRequest = null
+        runCatching { manager.abandonAudioFocusRequest(req) }
     }
 
     private fun createAudioTrack(): AudioTrack? {
@@ -544,6 +599,8 @@ class LiveAudioPlayout(
             val existing = audioTrack
             audioTrack = null
             lastPlayedGeneration = Int.MIN_VALUE
+            loggedRoutedDevice = false
+            abandonAudioFocusLocked()
             existing
         } ?: return
         runCatching {
@@ -579,8 +636,8 @@ class LiveAudioPlayout(
         // long replies without truncation while strictly preventing unbounded memory growth.
         private const val MAX_QUEUED_BYTES: Int = SAMPLE_RATE * 2 * 60
 
-        // Brief grace period before declaring playback idle between consecutive PCM chunks.
-        private const val IDLE_DRAIN_GRACE_MS: Long = 220L
+        // Generous drain grace before pausing idle AudioTrack so end-of-turn PCM is never clipped.
+        private const val IDLE_DRAIN_GRACE_MS: Long = 700L
 
         private const val CLOSE_JOIN_TIMEOUT_MS: Long = 500L
     }

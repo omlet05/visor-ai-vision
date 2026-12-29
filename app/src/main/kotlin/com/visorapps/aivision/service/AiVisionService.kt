@@ -12,6 +12,9 @@ import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.ImageFormat
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
@@ -59,6 +62,7 @@ import com.visorapps.aivision.live.GeminiLiveClient
 import com.visorapps.aivision.live.GeminiLiveConfig
 import com.visorapps.aivision.live.GeminiLiveState
 import com.visorapps.aivision.live.GeminiLiveStats
+import com.visorapps.aivision.live.LiveAudioPlayout
 import com.visorapps.aivision.speech.SpeechDeduplicator
 import com.visorapps.aivision.speech.SpeechOut
 import com.visorapps.aivision.ui.MainActivity
@@ -91,7 +95,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
-import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -137,6 +140,18 @@ class AiVisionService : Service() {
     @Volatile
     private var fallbackJob: Job? = null
     private var receiverRegistered = false
+    private var audioDeviceCallbackRegistered = false
+    private var audioManager: AudioManager? = null
+
+    private val audioDeviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+            refreshAudioOutputRouteState()
+        }
+
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+            refreshAudioOutputRouteState()
+        }
+    }
     private val initialized = AtomicBoolean(false)
     private val stopping = AtomicBoolean(false)
 
@@ -162,6 +177,7 @@ class AiVisionService : Service() {
         super.onCreate()
         container = (application as AiVisionApp).container
         speechOut = SpeechOut(this)
+        audioManager = getSystemService(AudioManager::class.java)
         createNotificationChannel()
     }
 
@@ -169,6 +185,8 @@ class AiVisionService : Service() {
         if (stopping.get() || !initialized.compareAndSet(false, true)) return
 
         registerScreenReceiver()
+        registerAudioDeviceCallback()
+        refreshAudioOutputRouteState()
         container.stateHolder.update { it.copy(isServiceRunning = true) }
 
         // Preload earcons off the main thread and keep enable state synced with settings.
@@ -244,6 +262,7 @@ class AiVisionService : Service() {
         memoryObserverJob?.cancel()
         memoryObserverJob = null
         unregisterScreenReceiver()
+        unregisterAudioDeviceCallback()
         runCatching { stopAllLiveModesImmediate() }
         runCatching { disconnectVisorInternal() }
         container.stopOpenAiServerAsync()
@@ -388,6 +407,7 @@ class AiVisionService : Service() {
             }
 
             ACTION_REFRESH_SCOPES -> {
+                refreshAudioOutputRouteState()
                 serviceScope.launch {
                     if (visorFlow.value == null && Visor.isInstalled(this@AiVisionService)) {
                         container.settingsStore.setVdkAutoConnect(true)
@@ -396,6 +416,14 @@ class AiVisionService : Service() {
                         refreshScopesOnceAfterUserConsent()
                     }
                 }
+            }
+
+            ACTION_ENABLE_CAPTURE_AUDIO -> {
+                serviceScope.launch { handleEnableCaptureAudioAction() }
+            }
+
+            ACTION_TEST_GLASSES_AUDIO -> {
+                serviceScope.launch { handleTestGlassesAudioAction() }
             }
 
             ACTION_HANDLE_VOICE_REQUEST -> {
@@ -428,6 +456,7 @@ class AiVisionService : Service() {
         memoryObserverJob?.cancel()
         memoryObserverJob = null
         unregisterScreenReceiver()
+        unregisterAudioDeviceCallback()
         runCatching { stopAllLiveModesImmediate() }
         runCatching { disconnectVisorInternal() }
         runCatching { container.earconPlayer.releaseTracks() }
@@ -584,6 +613,7 @@ class AiVisionService : Service() {
                                 }
                                 val scopesChanged = lastAppliedOpenKey == null || lastAppliedOpenKey?.second != scopes
                                 lastAppliedOpenKey = openKey
+                                refreshAudioOutputRouteState()
                                 container.stateHolder.update {
                                     it.copy(
                                         visorInstalled = true,
@@ -667,6 +697,146 @@ class AiVisionService : Service() {
             if (Scope.ASSISTANT in granted) {
                 launch { collectAssistantTools(visor) }
             }
+            // Optional Glasses Settings (music_concurrency_enabled / audio_playback_during_capture_enabled).
+            if (Scope.SETTINGS in granted) {
+                launch { readGlassesCaptureAudioState(visor) }
+                launch { collectGlassesCaptureAudioChanges(visor) }
+            } else {
+                container.stateHolder.update { it.copy(glassesCaptureAudioEnabled = null) }
+            }
+        }
+    }
+
+    private fun registerAudioDeviceCallback() {
+        if (audioDeviceCallbackRegistered) return
+        runCatching {
+            audioManager?.registerAudioDeviceCallback(audioDeviceCallback, null)
+            audioDeviceCallbackRegistered = true
+        }
+    }
+
+    private fun unregisterAudioDeviceCallback() {
+        if (!audioDeviceCallbackRegistered) return
+        runCatching { audioManager?.unregisterAudioDeviceCallback(audioDeviceCallback) }
+        audioDeviceCallbackRegistered = false
+    }
+
+    private fun refreshAudioOutputRouteState() {
+        val btName = speechOut.activeBluetoothDeviceName()
+        container.stateHolder.update { it.copy(audioOutputDeviceName = btName) }
+    }
+
+    private suspend fun readGlassesCaptureAudioState(visor: Visor): Boolean? {
+        if (Scope.SETTINGS !in container.stateHolder.current.grantedScopes) {
+            container.stateHolder.update { it.copy(glassesCaptureAudioEnabled = null) }
+            return null
+        }
+        val music = runCatching { visor.settings.get(KEY_MUSIC_CONCURRENCY) }.getOrNull()
+        val playback = runCatching { visor.settings.get(KEY_AUDIO_PLAYBACK_DURING_CAPTURE) }.getOrNull()
+        val musicVal = music?.value?.let { it.equals("true", ignoreCase = true) }
+        val playbackVal = playback?.value?.let { it.equals("true", ignoreCase = true) }
+        val effective = when {
+            musicVal != null && playbackVal != null -> musicVal && playbackVal
+            musicVal != null -> musicVal
+            playbackVal != null -> playbackVal
+            else -> null
+        }
+        container.stateHolder.update { it.copy(glassesCaptureAudioEnabled = effective) }
+        return effective
+    }
+
+    private suspend fun collectGlassesCaptureAudioChanges(visor: Visor) {
+        visor.settings.changes(CAPTURE_AUDIO_SETTING_KEYS)
+            .catch { e ->
+                Log.w(TAG, "settings.changes stream ended: ${(e as? KitException)?.code ?: e.javaClass.simpleName}")
+            }
+            .collect {
+                readGlassesCaptureAudioState(visor)
+            }
+    }
+
+    /**
+     * Meta smart glasses mute Bluetooth A2DP during live video unless `music_concurrency_enabled`
+     * / `audio_playback_during_capture_enabled` are true. When [Scope.SETTINGS] is granted, checks
+     * and enables both writable settings so Live Vision and Gemini Live remain audible in glasses.
+     */
+    private suspend fun ensureGlassesCaptureAudioAllowed(visor: Visor): Boolean {
+        if (Scope.SETTINGS !in container.stateHolder.current.grantedScopes) {
+            container.stateHolder.update { it.copy(glassesCaptureAudioEnabled = null) }
+            return false
+        }
+        for (key in CAPTURE_AUDIO_SETTING_KEYS) {
+            val current = try {
+                visor.settings.get(key)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: KitException) {
+                Log.w(TAG, "settings.get($key) failed: code=${e.code.id}, reason=${e.reason}")
+                null
+            } catch (e: Exception) {
+                Log.w(TAG, "settings.get($key) failed: ${e.javaClass.simpleName}")
+                null
+            } ?: continue
+
+            val isTrue = current.value?.equals("true", ignoreCase = true) == true
+            if (!isTrue && current.writable) {
+                try {
+                    visor.settings.set(key, true)
+                    Log.i(TAG, "Enabled glasses setting $key=true for live audio concurrency")
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: KitException) {
+                    Log.w(TAG, "settings.set($key, true) failed: code=${e.code.id}, reason=${e.reason}")
+                } catch (e: Exception) {
+                    Log.w(TAG, "settings.set($key, true) failed: ${e.javaClass.simpleName}")
+                }
+            }
+        }
+        return readGlassesCaptureAudioState(visor) == true
+    }
+
+    private suspend fun handleEnableCaptureAudioAction() {
+        refreshAudioOutputRouteState()
+        val settings = container.settingsStore.current
+        val visor = visorFlow.value
+        if (visor == null) {
+            val msg = getString(R.string.spoken_visor_missing)
+            container.earconPlayer.play(Earcon.ALERT)
+            container.stateHolder.recordAnnouncement(msg, AnalysisSource.SYSTEM, addToHistory = false)
+            if (!isGeminiLiveSessionActive()) speechOut.speak(null, msg, settings)
+            return
+        }
+        if (Scope.SETTINGS !in container.stateHolder.current.grantedScopes) {
+            val msg = getString(R.string.spoken_scope_settings_missing)
+            container.earconPlayer.play(Earcon.ALERT)
+            container.stateHolder.recordAnnouncement(msg, AnalysisSource.SYSTEM, addToHistory = false)
+            if (!isGeminiLiveSessionActive()) speechOut.speak(visor, msg, settings)
+            return
+        }
+        val enabled = withTimeoutOrNull(SETTINGS_RPC_TIMEOUT_MS) {
+            ensureGlassesCaptureAudioAllowed(visor)
+        } == true
+        val msg = if (enabled) {
+            container.earconPlayer.play(Earcon.CAPTURE)
+            getString(R.string.spoken_capture_audio_enabled)
+        } else {
+            container.earconPlayer.play(Earcon.ALERT)
+            getString(R.string.spoken_capture_audio_failed)
+        }
+        container.stateHolder.recordAnnouncement(msg, AnalysisSource.SYSTEM, addToHistory = false)
+        if (!isGeminiLiveSessionActive()) {
+            speechOut.speak(visor, msg, settings)
+        }
+    }
+
+    private suspend fun handleTestGlassesAudioAction() {
+        refreshAudioOutputRouteState()
+        val routeLabel = speechOut.describeActiveAudioRoute(this)
+        val msg = getString(R.string.spoken_audio_test_message, routeLabel)
+        container.earconPlayer.play(Earcon.CAPTURE)
+        container.stateHolder.recordAnnouncement(msg, AnalysisSource.SYSTEM, addToHistory = false)
+        if (!isGeminiLiveSessionActive()) {
+            speechOut.speak(visorFlow.value, msg, container.settingsStore.current)
         }
     }
 
@@ -842,7 +1012,7 @@ class AiVisionService : Service() {
                             val recall = container.visualMemoryStore.recallAnswer(
                                 query = query,
                                 hybridRouter = container.hybridRouter,
-                                languageTag = Locale.getDefault().language,
+                                languageTag = container.settingsStore.current.appLanguage.resolveLocale().language,
                             )
                             Result.success(recall.answer)
                         }
@@ -1110,9 +1280,10 @@ class AiVisionService : Service() {
     // -------------------------------------------------------------------------
 
     private suspend fun recallVisualMemory(query: String, voiceRequest: VoiceRequest?) {
+        val appLanguage = container.settingsStore.current.appLanguage
         activeGeminiClient.get()?.takeIf { container.stateHolder.current.isGeminiLiveActive }?.let { liveClient ->
             val prompt = query.trim().ifEmpty {
-                if (VisionPrompts.isFrenchLocale()) {
+                if (appLanguage.isFrench()) {
                     "Qu'est-ce que j'ai vu récemment ? Utilise vision_recall_memory."
                 } else {
                     "What did I see recently? Use vision_recall_memory."
@@ -1126,7 +1297,7 @@ class AiVisionService : Service() {
         val result = container.visualMemoryStore.recallAnswer(
             query = query,
             hybridRouter = container.hybridRouter,
-            languageTag = Locale.getDefault().language,
+            languageTag = appLanguage.resolveLocale().language,
         )
         deliverOutput(
             visor = visor,
@@ -1391,6 +1562,13 @@ class AiVisionService : Service() {
                 container.stateHolder.recordAnnouncement(msg, AnalysisSource.SYSTEM, addToHistory = false)
                 speechOut.speak(visor, msg, settings)
                 return
+            }
+        }
+
+        refreshAudioOutputRouteState()
+        if (Scope.SETTINGS in container.stateHolder.current.grantedScopes) {
+            withTimeoutOrNull(SETTINGS_RPC_TIMEOUT_MS) {
+                ensureGlassesCaptureAudioAllowed(visor)
             }
         }
 
@@ -1735,6 +1913,13 @@ class AiVisionService : Service() {
             }
         }
 
+        refreshAudioOutputRouteState()
+        if (Scope.SETTINGS in container.stateHolder.current.grantedScopes) {
+            withTimeoutOrNull(SETTINGS_RPC_TIMEOUT_MS) {
+                ensureGlassesCaptureAudioAllowed(visor)
+            }
+        }
+
         container.earconPlayer.play(Earcon.LIVE_START)
         speechOut.cueLiveStarted(settings.hapticFeedback)
         geminiStoppedByUser.set(false)
@@ -1799,7 +1984,7 @@ class AiVisionService : Service() {
         settings: AppSettings,
     ) {
         val myJob = currentCoroutineContext()[Job]
-        val systemLang = if (VisionPrompts.isFrenchLocale()) "French" else "English"
+        val systemLang = settings.appLanguage.englishName()
         val liveConfig = GeminiLiveConfig(
             apiKey = apiKey,
             model = settings.geminiLiveModel,
@@ -1817,6 +2002,7 @@ class AiVisionService : Service() {
 
         val client = GeminiLiveClient(
             config = liveConfig,
+            playout = LiveAudioPlayout(context = applicationContext),
             onToolCall = { name, argsJson ->
                 if (name == GeminiLiveClient.TOOL_VISION_RECALL_MEMORY) {
                     val parsedArgs = runCatching { JSONObject(argsJson) }.getOrNull()
@@ -1826,7 +2012,7 @@ class AiVisionService : Service() {
                     val context = container.visualMemoryStore.formatContextForRecall(
                         query = query,
                         maxEntries = limit,
-                        languageTag = Locale.getDefault().language,
+                        languageTag = container.settingsStore.current.appLanguage.resolveLocale().language,
                     )
                     if (context.isBlank()) {
                         "No recent visual observations are stored in memory yet." to false
@@ -2351,6 +2537,14 @@ class AiVisionService : Service() {
         private const val VOICE_AI_TIMEOUT_MS = 17_000L
         private const val ASSISTANT_TOOL_TIMEOUT_MS = 13_500L
         private const val VOICE_COLD_CONNECT_TIMEOUT_MS = 6_000L
+        private const val SETTINGS_RPC_TIMEOUT_MS = 2_500L
+
+        private const val KEY_MUSIC_CONCURRENCY = "music_concurrency_enabled"
+        private const val KEY_AUDIO_PLAYBACK_DURING_CAPTURE = "audio_playback_during_capture_enabled"
+        private val CAPTURE_AUDIO_SETTING_KEYS = listOf(
+            KEY_MUSIC_CONCURRENCY,
+            KEY_AUDIO_PLAYBACK_DURING_CAPTURE,
+        )
 
         private const val GESTURE_DEBOUNCE_MS = 1_200L
         private const val INITIAL_RECONNECT_MS = 1_500L
@@ -2382,6 +2576,8 @@ class AiVisionService : Service() {
         const val ACTION_TAKE_LIVE_PHOTO = "com.visorapps.aivision.action.TAKE_LIVE_PHOTO"
         const val ACTION_REPEAT_LAST = "com.visorapps.aivision.action.REPEAT_LAST"
         const val ACTION_REFRESH_SCOPES = "com.visorapps.aivision.action.REFRESH_SCOPES"
+        const val ACTION_ENABLE_CAPTURE_AUDIO = "com.visorapps.aivision.action.ENABLE_CAPTURE_AUDIO"
+        const val ACTION_TEST_GLASSES_AUDIO = "com.visorapps.aivision.action.TEST_GLASSES_AUDIO"
         const val ACTION_HANDLE_VOICE_REQUEST = "com.visorapps.aivision.action.HANDLE_VOICE_REQUEST"
         const val ACTION_STOP_SERVICE = "com.visorapps.aivision.action.STOP_SERVICE"
 

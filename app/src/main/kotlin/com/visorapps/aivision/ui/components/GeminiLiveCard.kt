@@ -125,6 +125,10 @@ fun GeminiLiveActiveBanner(
                 label = pluralStringResource(R.plurals.gemini_stats_audio, stats.audioChunksSent, stats.audioChunksSent),
                 accent = AiVisionColors.AccentGreen,
             )
+            MiniTag(
+                label = pluralStringResource(R.plurals.gemini_stats_audio_rx, stats.audioChunksReceived, stats.audioChunksReceived),
+                accent = AiVisionColors.AccentGold,
+            )
             if (stats.bargeInCount > 0) {
                 MiniTag(
                     label = pluralStringResource(R.plurals.gemini_stats_barge_in, stats.bargeInCount, stats.bargeInCount),

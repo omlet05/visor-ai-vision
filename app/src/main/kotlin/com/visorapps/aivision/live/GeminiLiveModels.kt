@@ -84,6 +84,7 @@ data class GeminiLiveTranscript(
 data class GeminiLiveStats(
     val framesSent: Int = 0,
     val audioChunksSent: Int = 0,
+    val audioChunksReceived: Int = 0,
     val bargeInCount: Int = 0,
     val reconnectCount: Int = 0,
 )

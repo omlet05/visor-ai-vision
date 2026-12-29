@@ -171,5 +171,6 @@ fun scopeDisplayName(scope: Scope): String = when (scope) {
     Scope.MOTION -> stringResource(R.string.scope_motion)
     Scope.ASSISTANT -> stringResource(R.string.scope_assistant)
     Scope.MICROPHONE -> stringResource(R.string.scope_microphone)
+    Scope.SETTINGS -> stringResource(R.string.scope_settings)
     else -> scope.id
 }

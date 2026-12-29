@@ -47,6 +47,7 @@
     <string name="scope_motion">Motion (Gyro)</string>
     <string name="scope_assistant">Assistant Tools</string>
     <string name="scope_microphone">Microphone</string>
+    <string name="scope_settings">Glasses Settings</string>
     <string name="btn_allow_notifications">Allow Notifications</string>
     <string name="notification_permission_hint">Enable notifications so Visor AI Vision keeps the local AI server, glasses gestures, and real-time vision active in the background.</string>
 
@@ -153,7 +154,27 @@
     <string name="toggle_streaming_speech_desc">Speak each sentence as soon as local AI finishes generating it for lower latency.</string>
     <string name="toggle_auto_pause_xr">Auto-Pause Unworn / Hot / Low Battery</string>
     <string name="toggle_auto_pause_xr_desc" formatted="false">Automatically pause live camera &amp; Gemini Live if glasses are removed, folded, overheating, or ≤ 10% battery.</string>
+    <string name="label_app_language">App &amp; Voice Language</string>
+    <string name="app_language_system">System</string>
+    <string name="app_language_french">Français</string>
+    <string name="app_language_english">English</string>
+    <string name="app_language_desc">Applies immediately to the interface, spoken TTS voice, Astra Local prompts, and Gemini Live.</string>
     <string name="label_target_language">Target Translation Language</string>
+    <string name="label_speech_output_route">Spoken Audio Route</string>
+    <string name="speech_route_bluetooth_first">Bluetooth A2DP (Recommended)</string>
+    <string name="speech_route_vdk_first">Glasses Built-in Voice (VDK)</string>
+
+    <!-- Tab 1: Audio Route & Glasses Capture Audio Banner -->
+    <string name="section_audio_route">Glasses Audio Output</string>
+    <string name="audio_route_bluetooth">Bluetooth: %1$s</string>
+    <string name="audio_route_phone_speaker">Phone speaker</string>
+    <string name="capture_audio_badge_ok">Audio during video: ON</string>
+    <string name="capture_audio_badge_muted">Audio during video: MUTED</string>
+    <string name="btn_test_glasses_audio">Test Audio</string>
+    <string name="banner_capture_audio_muted_desc">Meta glasses mute Bluetooth audio during Live Vision &amp; Gemini Live unless “Playback while recording” is enabled.</string>
+    <string name="banner_capture_audio_manual_hint">Or enable manually in Visor → Settings → Music &amp; Media → Playback while recording.</string>
+    <string name="btn_enable_capture_audio">Enable Audio During Video</string>
+    <string name="btn_grant_visor_settings">Grant Visor Settings Permission</string>
 
     <!-- Tab 1: Gemini Live (Astra Cloud) Banner & Config -->
     <string name="gemini_live_banner_title">Gemini Live (Astra Cloud)</string>
@@ -168,8 +189,12 @@
         <item quantity="other">%1$d frames</item>
     </plurals>
     <plurals name="gemini_stats_audio">
-        <item quantity="one">%1$d audio pkt</item>
-        <item quantity="other">%1$d audio pkts</item>
+        <item quantity="one">%1$d mic pkt</item>
+        <item quantity="other">%1$d mic pkts</item>
+    </plurals>
+    <plurals name="gemini_stats_audio_rx">
+        <item quantity="one">%1$d reply pkt</item>
+        <item quantity="other">%1$d reply pkts</item>
     </plurals>
     <plurals name="gemini_stats_barge_in">
         <item quantity="one">%1$d barge-in</item>
@@ -409,6 +434,10 @@
     <string name="spoken_photo_no_uri">The photo was captured on the glasses, but could not be imported to the phone.</string>
     <string name="spoken_scope_camera_missing">Camera permission is missing in Visor. Open Visor AI Vision to grant it.</string>
     <string name="spoken_scope_microphone_missing">Microphone permission is missing in Visor. Open Visor AI Vision to grant optional Astra scopes.</string>
+    <string name="spoken_scope_settings_missing">Glasses Settings permission is missing in Visor. Tap Grant Visor Settings to enable audio during live video.</string>
+    <string name="spoken_capture_audio_enabled">Audio playback during live video is now enabled on your glasses.</string>
+    <string name="spoken_capture_audio_failed">Could not update glasses audio settings automatically. Enable Playback while recording in Visor settings.</string>
+    <string name="spoken_audio_test_message">Visor AI Vision audio check active via %1$s.</string>
     <string name="spoken_glasses_not_connected">Your smart glasses are not connected.</string>
     <string name="spoken_live_started_ocr">Real-time offline text reading started.</string>
     <string name="spoken_live_started_vlm">Real-time visual AI guidance started.</string>

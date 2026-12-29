@@ -14,11 +14,53 @@ import com.visorapps.aivision.live.GeminiLiveState
 import com.visorapps.aivision.live.GeminiLiveStats
 import com.visorapps.aivision.live.GeminiLiveTranscript
 import com.visorapps.aivision.live.GeminiLiveVoice
+import java.util.Locale
 
 enum class PhotoAnalysisMode {
     DESCRIBE_SCENE,
     READ_TEXT,
     TRANSLATE_TEXT,
+}
+
+enum class AppLanguage(
+    val wireName: String,
+    val languageTag: String,
+) {
+    SYSTEM("system", ""),
+    FRENCH("fr", "fr"),
+    ENGLISH("en", "en");
+
+    fun resolveLocale(): Locale = when (this) {
+        SYSTEM -> Locale.getDefault()
+        FRENCH -> Locale.FRANCE
+        ENGLISH -> Locale.US
+    }
+
+    fun isFrench(): Boolean = when (this) {
+        FRENCH -> true
+        ENGLISH -> false
+        SYSTEM -> Locale.getDefault().language.equals("fr", ignoreCase = true)
+    }
+
+    fun englishName(): String = if (isFrench()) "French" else "English"
+
+    companion object {
+        fun fromWireName(raw: String?): AppLanguage =
+            entries.firstOrNull { it.wireName.equals(raw?.trim(), ignoreCase = true) } ?: SYSTEM
+    }
+}
+
+enum class SpeechOutputRoute(val wireName: String) {
+    /** Route unsolicited TTS over Bluetooth A2DP (USAGE_MEDIA) whenever connected, with VDK fallback. */
+    AUTO_BLUETOOTH_FIRST("auto_bluetooth_first"),
+
+    /** Try Visor VDK glasses voice first, falling back to Android USAGE_MEDIA TTS on failure. */
+    GLASSES_VDK_FIRST("glasses_vdk_first");
+
+    companion object {
+        fun fromWireName(name: String?): SpeechOutputRoute =
+            entries.firstOrNull { it.wireName.equals(name?.trim(), ignoreCase = true) } ?: AUTO_BLUETOOTH_FIRST
+    }
 }
 
 enum class LiveAnalysisMode {
@@ -133,9 +175,11 @@ data class AppSettings(
     val vdkAutoConnect: Boolean = true,
 
     // Vision & accessibility settings
+    val appLanguage: AppLanguage = AppLanguage.SYSTEM,
     val liveMode: LiveAnalysisMode = LiveAnalysisMode.OCR,
     val liveIntervalSeconds: Float = DEFAULT_LIVE_INTERVAL_SECONDS,
     val hdOcrVlmFallback: Boolean = true,
+    val speechOutputRoute: SpeechOutputRoute = SpeechOutputRoute.AUTO_BLUETOOTH_FIRST,
     val phoneTtsFallback: Boolean = true,
     val alwaysSpeakOnPhone: Boolean = false,
     val hapticFeedback: Boolean = true,
@@ -199,6 +243,8 @@ data class VisionRuntimeState(
     val smartSkippedFrames: Int = 0,
     val voiceTranslateActive: Boolean = false,
     val livePausedReason: String? = null,
+    val audioOutputDeviceName: String? = null,
+    val glassesCaptureAudioEnabled: Boolean? = null,
     val geminiLiveState: GeminiLiveState = GeminiLiveState.Idle,
     val geminiLiveTranscript: GeminiLiveTranscript? = null,
     val geminiLiveStats: GeminiLiveStats = GeminiLiveStats(),
@@ -241,6 +287,7 @@ data class VisionRuntimeState(
             Scope.MOTION,
             Scope.ASSISTANT,
             Scope.MICROPHONE,
+            Scope.SETTINGS,
         )
 
         val REQUIRED_SCOPES: Set<Scope> = linkedSetOf<Scope>().apply {

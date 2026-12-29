@@ -1,7 +1,11 @@
 package com.visorapps.aivision.ui
 
 import android.app.Application
+import android.app.LocaleManager
+import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
+import android.os.LocaleList
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.macedonga.visor.kit.Visor
@@ -10,6 +14,7 @@ import com.visorapps.aivision.AiVisionApp
 import com.visorapps.aivision.astra.SceneSensitivity
 import com.visorapps.aivision.astra.TargetLanguage
 import com.visorapps.aivision.domain.AiCoreState
+import com.visorapps.aivision.domain.AppLanguage
 import com.visorapps.aivision.domain.AppSettings
 import com.visorapps.aivision.domain.ChatMessage
 import com.visorapps.aivision.domain.ChatRequest
@@ -24,11 +29,13 @@ import com.visorapps.aivision.domain.PhotoAnalysisMode
 import com.visorapps.aivision.domain.PreferredBackend
 import com.visorapps.aivision.domain.RoutingPolicy
 import com.visorapps.aivision.domain.ServerState
+import com.visorapps.aivision.domain.SpeechOutputRoute
 import com.visorapps.aivision.domain.TransferState
 import com.visorapps.aivision.domain.VisionRuntimeState
 import com.visorapps.aivision.domain.VisorConnectionState
 import com.visorapps.aivision.live.GeminiLivePersona
 import com.visorapps.aivision.service.AiVisionService
+import com.visorapps.aivision.speech.SpeechOut
 import com.visorapps.aivision.vision.ConnectionTestResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -169,9 +176,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshAll() {
         container.hybridRouter.refreshScreenState()
         val installed = Visor.isInstalled(appContext)
+        val btAudioName = SpeechOut.detectConnectedBluetoothOutput(
+            appContext.getSystemService(AudioManager::class.java),
+        )?.productName?.toString()?.trim()?.takeIf { it.isNotEmpty() }
         container.stateHolder.update { current ->
             current.copy(
                 visorInstalled = installed,
+                audioOutputDeviceName = btAudioName,
                 visorConnection = if (!installed) {
                     VisorConnectionState.MISSING
                 } else if (current.visorConnection == VisorConnectionState.MISSING) {
@@ -270,11 +281,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun enableGlassesCaptureAudio() {
+        AiVisionService.start(appContext, AiVisionService.ACTION_ENABLE_CAPTURE_AUDIO)
+    }
+
+    fun testGlassesAudio() {
+        AiVisionService.start(appContext, AiVisionService.ACTION_TEST_GLASSES_AUDIO)
+    }
+
     // --- Vision & Astra Local Settings ---
+
+    fun setAppLanguage(language: AppLanguage) {
+        container.settingsStore.setAppLanguage(language)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching {
+                val localeManager = appContext.getSystemService(LocaleManager::class.java)
+                localeManager?.applicationLocales = if (language == AppLanguage.SYSTEM) {
+                    LocaleList.getEmptyLocaleList()
+                } else {
+                    LocaleList.forLanguageTags(language.languageTag)
+                }
+            }
+        }
+    }
 
     fun setLiveMode(mode: LiveAnalysisMode) = container.settingsStore.setLiveMode(mode)
     fun setLiveIntervalSeconds(seconds: Float) = container.settingsStore.setLiveIntervalSeconds(seconds)
     fun setHdOcrVlmFallback(enabled: Boolean) = container.settingsStore.setHdOcrVlmFallback(enabled)
+    fun setSpeechOutputRoute(route: SpeechOutputRoute) = container.settingsStore.setSpeechOutputRoute(route)
     fun setPhoneTtsFallback(enabled: Boolean) = container.settingsStore.setPhoneTtsFallback(enabled)
     fun setAlwaysSpeakOnPhone(enabled: Boolean) = container.settingsStore.setAlwaysSpeakOnPhone(enabled)
     fun setHapticFeedback(enabled: Boolean) = container.settingsStore.setHapticFeedback(enabled)

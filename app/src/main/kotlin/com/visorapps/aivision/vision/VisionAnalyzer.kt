@@ -453,7 +453,7 @@ class VisionAnalyzer(
         timeoutMs: Long,
         onSentence: suspend (String) -> Unit,
     ): StreamingVlmCall {
-        val isFrench = VisionPrompts.isFrenchLocale()
+        val isFrench = settingsStore.current.appLanguage.isFrench()
         val request = ChatRequest(
             messages = listOf(
                 ChatMessage(
@@ -528,8 +528,9 @@ class VisionAnalyzer(
         useExternal: Boolean,
         timeoutMs: Long,
     ): InternalVlmCall {
+        val settings = settingsStore.current
+        val isFrench = settings.appLanguage.isFrench()
         if (useExternal) {
-            val settings = settingsStore.current
             val result = externalVlmClient.analyze(
                 jpegBytes = jpegBytes,
                 mode = mode,
@@ -538,6 +539,7 @@ class VisionAnalyzer(
                 apiKey = settingsStore.loadExternalApiKey(),
                 ocrContext = ocrContext,
                 readTimeoutMs = timeoutMs.toInt(),
+                isFrench = isFrench,
             )
             return when (result) {
                 is ExternalVlmResult.Success -> InternalVlmCall.Success(
@@ -552,7 +554,6 @@ class VisionAnalyzer(
             }
         }
 
-        val isFrench = VisionPrompts.isFrenchLocale()
         val request = ChatRequest(
             messages = listOf(
                 ChatMessage(

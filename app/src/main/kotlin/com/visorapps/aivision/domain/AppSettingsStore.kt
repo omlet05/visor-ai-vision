@@ -63,6 +63,11 @@ class AppSettingsStore(
 
     // --- Vision & Accessibility settings ---
 
+    fun setAppLanguage(language: AppLanguage) {
+        prefs.edit { putString(KEY_APP_LANGUAGE, language.wireName) }
+        refresh()
+    }
+
     fun setLiveMode(mode: LiveAnalysisMode) {
         prefs.edit { putString(KEY_LIVE_MODE, mode.name) }
         refresh()
@@ -79,6 +84,11 @@ class AppSettingsStore(
 
     fun setHdOcrVlmFallback(enabled: Boolean) {
         prefs.edit { putBoolean(KEY_OCR_VLM_FALLBACK, enabled) }
+        refresh()
+    }
+
+    fun setSpeechOutputRoute(route: SpeechOutputRoute) {
+        prefs.edit { putString(KEY_SPEECH_OUTPUT_ROUTE, route.wireName) }
         refresh()
     }
 
@@ -255,9 +265,13 @@ class AppSettingsStore(
             preferredBackend = PreferredBackend.fromWireName(prefs.getString(KEY_PREFERRED_BACKEND, null)),
             activeModelFileName = prefs.getString(KEY_ACTIVE_MODEL, null),
             vdkAutoConnect = prefs.getBoolean(KEY_VDK_AUTO_CONNECT, true),
+            appLanguage = AppLanguage.fromWireName(prefs.getString(KEY_APP_LANGUAGE, AppLanguage.SYSTEM.wireName)),
             liveMode = liveMode,
             liveIntervalSeconds = interval,
             hdOcrVlmFallback = prefs.getBoolean(KEY_OCR_VLM_FALLBACK, true),
+            speechOutputRoute = SpeechOutputRoute.fromWireName(
+                prefs.getString(KEY_SPEECH_OUTPUT_ROUTE, SpeechOutputRoute.AUTO_BLUETOOTH_FIRST.wireName),
+            ),
             phoneTtsFallback = prefs.getBoolean(KEY_PHONE_TTS_FALLBACK, true),
             alwaysSpeakOnPhone = prefs.getBoolean(KEY_ALWAYS_PHONE_TTS, false),
             hapticFeedback = prefs.getBoolean(KEY_HAPTIC_FEEDBACK, true),
@@ -311,9 +325,11 @@ class AppSettingsStore(
         const val KEY_ACTIVE_MODEL = "active_model_file"
         const val KEY_VDK_AUTO_CONNECT = "vdk_auto_connect"
 
+        const val KEY_APP_LANGUAGE = "app_language"
         const val KEY_LIVE_MODE = "live_mode"
         const val KEY_LIVE_INTERVAL = "live_interval_sec"
         const val KEY_OCR_VLM_FALLBACK = "hd_ocr_vlm_fallback"
+        const val KEY_SPEECH_OUTPUT_ROUTE = "speech_output_route"
         const val KEY_PHONE_TTS_FALLBACK = "phone_tts_fallback"
         const val KEY_ALWAYS_PHONE_TTS = "always_speak_on_phone"
         const val KEY_HAPTIC_FEEDBACK = "haptic_feedback"

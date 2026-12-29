@@ -52,10 +52,10 @@ class ExternalVlmClient {
         apiKey: String?,
         ocrContext: String? = null,
         readTimeoutMs: Int = defaultTimeoutFor(mode),
+        isFrench: Boolean = VisionPrompts.isFrenchLocale(),
     ): ExternalVlmResult = withContext(Dispatchers.IO) {
         val startMs = SystemClock.elapsedRealtime()
         val endpoint = buildChatCompletionsUrl(baseUrl)
-        val isFrench = VisionPrompts.isFrenchLocale()
 
         val base64Image = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
         val requestBody = buildRequestJson(

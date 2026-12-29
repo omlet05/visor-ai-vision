@@ -28,7 +28,8 @@ enum class Earcon {
  * Synthesizes soft harmonic 16-bit PCM cues (105–230 ms, ~0.22 master amplitude) with smooth
  * raised-cosine (Hann) attack/release envelopes so there are zero audio clicks or pops,
  * and plays them via pre-loaded [AudioTrack.MODE_STATIC] clips using
- * [AudioAttributes.USAGE_ASSISTANCE_SONIFICATION].
+ * [AudioAttributes.USAGE_MEDIA] and [AudioAttributes.CONTENT_TYPE_SONIFICATION] so cues route
+ * reliably to Bluetooth A2DP smart glasses.
  */
 class EarconPlayer(
     initiallyEnabled: Boolean = true,
@@ -225,7 +226,7 @@ class EarconPlayer(
         val pcm = synthesize(earcon)
         val bufferBytes = pcm.size * Short.SIZE_BYTES
         val attributes = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+            .setUsage(AudioAttributes.USAGE_MEDIA)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build()
         val format = AudioFormat.Builder()

@@ -1,13 +1,17 @@
 package com.visorapps.aivision.ui.components
 
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import com.visorapps.aivision.R
 import com.visorapps.aivision.astra.SceneSensitivity
 import com.visorapps.aivision.astra.TargetLanguage
+import com.visorapps.aivision.domain.AppLanguage
 import com.visorapps.aivision.domain.AppSettings
+import com.visorapps.aivision.domain.SpeechOutputRoute
 import com.visorapps.aivision.ui.theme.AccessibleSwitchRow
 import com.visorapps.aivision.ui.theme.AiVisionColors
 import com.visorapps.aivision.ui.theme.ChoiceChipRow
@@ -24,6 +28,8 @@ fun AstraSettingsCard(
     onStreamingSpeechToggle: (Boolean) -> Unit,
     onAutoPauseToggle: (Boolean) -> Unit,
     onTargetLanguageChange: (TargetLanguage) -> Unit,
+    onAppLanguageChange: (AppLanguage) -> Unit,
+    onSpeechOutputRouteChange: (SpeechOutputRoute) -> Unit,
 ) {
     SectionCard(
         title = stringResource(R.string.section_astra_settings),
@@ -42,6 +48,27 @@ fun AstraSettingsCard(
             null
         },
     ) {
+        ChoiceChipRow(
+            label = stringResource(R.string.label_app_language),
+            options = AppLanguage.entries,
+            selected = settings.appLanguage,
+            optionLabel = { lang ->
+                when (lang) {
+                    AppLanguage.SYSTEM -> stringResource(R.string.app_language_system)
+                    AppLanguage.FRENCH -> stringResource(R.string.app_language_french)
+                    AppLanguage.ENGLISH -> stringResource(R.string.app_language_english)
+                }
+            },
+            onSelect = onAppLanguageChange,
+        )
+        Text(
+            text = stringResource(R.string.app_language_desc),
+            style = MaterialTheme.typography.bodyMedium,
+            color = AiVisionColors.TextSecondary,
+        )
+
+        HorizontalDivider(color = AiVisionColors.Border)
+
         AccessibleSwitchRow(
             title = stringResource(R.string.toggle_smart_frame_gating),
             description = stringResource(R.string.toggle_smart_frame_gating_desc),
@@ -96,6 +123,21 @@ fun AstraSettingsCard(
             selected = settings.targetLanguage,
             optionLabel = { lang -> "${lang.nativeName} (${lang.code.uppercase()})" },
             onSelect = onTargetLanguageChange,
+        )
+
+        HorizontalDivider(color = AiVisionColors.Border)
+
+        ChoiceChipRow(
+            label = stringResource(R.string.label_speech_output_route),
+            options = SpeechOutputRoute.entries,
+            selected = settings.speechOutputRoute,
+            optionLabel = { route ->
+                when (route) {
+                    SpeechOutputRoute.AUTO_BLUETOOTH_FIRST -> stringResource(R.string.speech_route_bluetooth_first)
+                    SpeechOutputRoute.GLASSES_VDK_FIRST -> stringResource(R.string.speech_route_vdk_first)
+                }
+            },
+            onSelect = onSpeechOutputRouteChange,
         )
     }
 }
